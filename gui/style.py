@@ -21,13 +21,15 @@ from PyQt6.QtGui import QColor, QFont, QPolygonF
 
 from gui.theme import C
 
-DISPLAY_FAMILIES = ["Bahnschrift", "Segoe UI", "SF Pro Display", "Helvetica Neue",
-                    "Noto Sans", "DejaVu Sans"]
-MONO_FAMILIES = ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono",
+DISPLAY_FAMILIES = ["Inter", "Segoe UI Variable", "Segoe UI", "SF Pro Display",
+                    "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
+MONO_FAMILIES = ["JetBrains Mono", "Cascadia Code", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono",
                  "Courier New"]
-DISPLAY_CSS = ("'Bahnschrift', 'Segoe UI', 'SF Pro Display', 'Helvetica Neue', "
-               "'Noto Sans', 'DejaVu Sans', sans-serif")
-MONO_CSS = "'Cascadia Mono', 'Consolas', 'SF Mono', 'Menlo', 'DejaVu Sans Mono', monospace"
+SERIF_FAMILIES = ["Georgia", "Times New Roman", "DejaVu Serif"]
+DISPLAY_CSS = ("'Inter', 'Segoe UI Variable', 'Segoe UI', 'SF Pro Display', "
+               "'Helvetica Neue', 'Noto Sans', 'DejaVu Sans', sans-serif")
+MONO_CSS = "'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SF Mono', 'Menlo', 'DejaVu Sans Mono', monospace"
+SERIF_CSS = "'Georgia', 'Times New Roman', 'DejaVu Serif', serif"
 
 
 def _apply_weight(f: QFont, weight) -> None:
@@ -62,16 +64,48 @@ def mono_font(size: float, weight=None) -> QFont:
     return f
 
 
+def serif_font(size: float, weight=None, italic: bool = False) -> QFont:
+    """The serif face at a point size — caption line and notice headlines."""
+    f = QFont()
+    f.setFamilies(SERIF_FAMILIES)
+    f.setPointSizeF(float(size))
+    _apply_weight(f, weight)
+    f.setItalic(bool(italic))
+    return f
+
+
 def px_font(px: float, weight=QFont.Weight.Normal, mono: bool = False,
-            spacing: float = 0.0) -> QFont:
+            spacing: float = 0.0, serif: bool = False) -> QFont:
     """A face at a pixel size, for painted widgets that lay text out by pixel."""
     f = QFont()
-    f.setFamilies(MONO_FAMILIES if mono else DISPLAY_FAMILIES)
+    f.setFamilies(SERIF_FAMILIES if serif else (
+        MONO_FAMILIES if mono else DISPLAY_FAMILIES))
     f.setPixelSize(max(1, int(px)))
     _apply_weight(f, weight)
     if spacing:
         f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, float(spacing))
     return f
+
+
+def elide_caption(text: str, max_chars: int = 110) -> str:
+    """Tail-elide spoken-words caption text to at most `max_chars`.
+
+    Keeps the most recent words: text within budget is unchanged, longer
+    text becomes "…" plus its tail, trimmed back to a word boundary where
+    a space falls in the first half of the tail. Never longer than
+    `max_chars` (for a budget of at least 1)."""
+    text = str(text or "")
+    max_chars = int(max_chars)
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= 1:
+        return "…"[:max(0, max_chars)]
+    tail = text[-(max_chars - 1):]
+    half = len(tail) // 2
+    cut = tail.find(" ", 0, half) if half > 0 else -1
+    if cut >= 0:
+        tail = tail[cut + 1:]
+    return "…" + tail.lstrip()
 
 
 def blend(col, a: float, base=None) -> QColor:
@@ -106,43 +140,94 @@ def chamfer(r: QRectF, cut: float, corners=("tl", "br")) -> QPolygonF:
 
 
 def btn_css(kind: str = "dim", align: str = "left") -> str:
-    """Stylesheet for a drawer/panel button.
+    """Stylesheet for a drawer/panel/action button.
 
     kind: "primary" (the main action), "dim" (ordinary), "on" / "off" (a switch),
-    "choice" (one of two equal options — neither reads as disabled)."""
-    pad = "padding: 0 10px;" if align == "left" else "padding: 0 6px;"
-    base = f"text-align: {align}; {pad} border-radius: 0px;"
+    "choice" (one of equal options — neither reads as disabled), "ghost" (borderless hover),
+    "danger" (restrained destructive/stop action)."""
+    pad = "padding: 0 12px;" if align == "left" else "padding: 0 10px;"
+    base = f"text-align: {align}; {pad} border-radius: 12px;"
     if kind == "primary":
         return f"""
             QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-left: 3px solid {C.PRI}; {base} }}
-            QPushButton:hover {{ border-color: {C.PRI}; color: {C.WHITE}; }}
-            QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
+                border: 1px solid {C.BORDER_B}; {base} }}
+            QPushButton:hover {{ border-color: {C.PRI}; color: {C.TEXT}; background: {C.HOVER}; }}
+            QPushButton:focus {{ border-color: {C.PRI}; }}
+            QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; background: transparent; }}"""
+    if kind == "solid":
+        return f"""
+            QPushButton {{ background: {C.PRI}; color: {C.BG};
+                border: none; {base} }}
+            QPushButton:hover {{ background: {C.ACC}; }}
+            QPushButton:focus {{ border: 1px solid {C.TEXT}; }}
+            QPushButton:disabled {{ background: {C.BORDER}; color: {C.TEXT_DIM}; }}"""
     if kind == "on":
         return f"""
             QPushButton {{ background: {C.PANEL2}; color: {C.GREEN};
-                border: 1px solid {C.GREEN_D}; border-left: 3px solid {C.GREEN}; {base} }}
-            QPushButton:hover {{ border-color: {C.GREEN}; }}
+                border: 1px solid {C.GREEN_D}; {base} }}
+            QPushButton:hover {{ border-color: {C.GREEN}; background: {C.HOVER}; }}
+            QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
+    if kind == "danger":
+        return f"""
+            QPushButton {{ background: {C.PANEL2}; color: {C.RED};
+                border: 1px solid {C.RED}; {base} }}
+            QPushButton:hover {{ background: {C.RED}; color: {C.BG}; }}
             QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
     if kind == "choice":
         return f"""
-            QPushButton {{ background: {C.PANEL2}; color: {C.PRI};
-                border: 1px solid {C.BORDER_A}; border-left: 3px solid {C.PRI_DIM}; {base} }}
-            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.BORDER_B}; }}"""
+            QPushButton {{ background: {C.PANEL2}; color: {C.TEXT};
+                border: 1px solid {C.BORDER_A}; {base} }}
+            QPushButton:hover {{ background: {C.HOVER}; border-color: {C.PRI_DIM}; }}"""
+    if kind == "ghost":
+        return f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: none; {base} }}
+            QPushButton:hover {{ background: {C.HOVER}; color: {C.TEXT}; }}
+            QPushButton:focus {{ border: 1px solid {C.PRI}; }}
+            QPushButton:disabled {{ color: {C.TEXT_DIM}; }}"""
     # "dim" and "off"
     return f"""
         QPushButton {{ background: {C.PANEL}; color: {C.TEXT_MED if kind == 'dim' else C.TEXT_DIM};
-            border: 1px solid {C.BORDER}; border-left: 3px solid {C.BORDER_A}; {base} }}
-        QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B};
-            border-left: 3px solid {C.PRI_DIM}; }}
+            border: 1px solid {C.BORDER}; {base} }}
+        QPushButton:hover {{ color: {C.TEXT}; background: {C.HOVER}; border-color: {C.BORDER_A}; }}
+        QPushButton:focus {{ border-color: {C.PRI}; }}
         QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}"""
+
+
+def input_css(radius: int = 12) -> str:
+    return (f"QLineEdit {{ background: {C.PANEL2}; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER}; border-radius: {radius}px; padding: 6px 12px; }}"
+            f"QLineEdit:hover {{ border-color: {C.BORDER_A}; }}"
+            f"QLineEdit:focus {{ border-color: {C.PRI}; }}")
+
+
+def combo_css(radius: int = 12) -> str:
+    return (f"QComboBox {{ background: {C.PANEL2}; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER}; border-radius: {radius}px; padding: 5px 12px; }}"
+            f"QComboBox:hover {{ border-color: {C.BORDER_A}; }}"
+            f"QComboBox:focus {{ border-color: {C.PRI}; }}"
+            f"QComboBox::drop-down {{ border: none; width: 20px; }}"
+            f"QComboBox QAbstractItemView {{ background: {C.CARD_BG}; color: {C.TEXT};"
+            f" selection-background-color: {C.SELECTED}; border: 1px solid {C.BORDER_A};"
+            f" border-radius: 14px; padding: 6px; outline: 0; }}")
+
+
+def slider_css() -> str:
+    return (f"QSlider::groove:horizontal {{ background: {C.BORDER}; height: 4px; border-radius: 2px; }}"
+            f"QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 2px; }}"
+            f"QSlider::handle:horizontal {{ background: {C.TEXT}; width: 14px; height: 14px;"
+            f" margin: -5px 0; border-radius: 7px; border: 1px solid {C.BORDER_A}; }}")
 
 
 def scroll_css() -> str:
     return f"""
-        QScrollBar:vertical {{ background: transparent; width: 6px; border: none; margin: 2px 0; }}
-        QScrollBar::handle:vertical {{ background: {C.BORDER_B}; min-height: 20px; }}
-        QScrollBar::handle:vertical:hover {{ background: {C.PRI_DIM}; }}
+        QScrollBar:vertical {{ background: transparent; width: 6px; border: none; margin: 4px 0; }}
+        QScrollBar::handle:vertical {{ background: {C.BORDER_A}; border-radius: 3px; min-height: 24px; }}
+        QScrollBar::handle:vertical:hover {{ background: {C.BORDER_B}; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; border: none; }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-        QScrollBar:horizontal {{ height: 0; }}"""
+        QScrollBar:horizontal {{ background: transparent; height: 6px; border: none; margin: 0 4px; }}
+        QScrollBar::handle:horizontal {{ background: {C.BORDER_A}; border-radius: 3px; min-width: 24px; }}
+        QScrollBar::handle:horizontal:hover {{ background: {C.BORDER_B}; }}
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; border: none; }}
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}"""

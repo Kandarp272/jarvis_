@@ -1,5 +1,5 @@
 # ⚙️ MARK LVIII (58)
-### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
+### The Ultimate Cross-Platform Personal AI Assistant — By Kandarp Trivedi
 
 > 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
 
@@ -1027,6 +1027,7 @@ Mark LVIII/
 │   ├── send_message.py       # Messaging integration
 │   ├── weather_report.py     # Live weather data
 │   ├── video_player.py       # Plays video on the HUD, where the avatar normally is
+│   ├── screen_task.py        # Native Windows screen agent action (start / status / stop)
 │   └── desktop.py            # Desktop and taskbar control
 ├── memory/
 │   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
@@ -1051,6 +1052,13 @@ Mark LVIII/
 │   │   ├── rules.py          # When a time rule next fires
 │   │   ├── engine.py         # Triggers, lateness, quiet hours
 │   │   └── desktop.py        # Built-in routines and the migration from old settings
+│   ├── screen_agent/         # Native Windows-first screen agent (UIA, gate, confirm, undo)
+│   │   ├── grammar.py        # Closed single-line command parser & proximity validator
+│   │   ├── gate.py           # Fail-closed safety gate, budgets, repeat guard, status mapping
+│   │   ├── observe.py        # UIA snapshot, password masking, Private-mode capture
+│   │   ├── execute.py        # UIA-first background executor, SendInput fallback, Esc×2 kill switch
+│   │   ├── planner.py        # Single-step core.gemini planner + OfflineFakePlanner
+│   │   └── runner.py         # Observe-plan-gate-confirm-act-verify loop & JSONL timing logger
 │   ├── outcome.py            # What a tool tells the model: done / unverified / failed /
 │   │                         #   ask / started, plus the untrusted-content wrapper
 │   ├── appidentity.py        # Which applications are running, which one the user named,
@@ -1102,6 +1110,20 @@ Mark LVIII/
 
 ---
 
+## 🖥️ Native Windows Screen Agent (`screen_task`)
+
+`screen_task` operates desktop apps step by step on Windows without a second voice stack — Gemini Live (or your configured pipeline) remains the only voice, announcing progress and asking for confirmation through the existing HUD banner.
+
+- **Modes**:
+  - **Background mode (default)**: uses Windows UI Automation patterns (`Invoke`, `Toggle`, `SelectionItem`, `Value`, `Scroll`, `SetFocus`) so the mouse pointer stays put.
+  - **Drive mode (`screen_agent.drive_mode: true` in `config/api_keys.json`)**: opt-in `SendInput` fallback when UIA lacks a pattern; moving the mouse or pressing a key physically pauses execution.
+  - **Private capture (default)**: screenshots are taken only when the UIA tree is insufficient, cropped to the target window, with overlapping non-target and assistant windows masked black (`whole_screen_capture: true` opts in to full-window capture while still masking assistant windows).
+- **What leaves your computer**: only the active step's untrusted accessibility snapshot (password fields are never read, stored, logged, or sent) and, when UIA is insufficient and changed, the downscaled target-window image — sent solely to the model provider already configured in `core/gemini.py`.
+- **Safety & stop controls**: closed single-line command grammar, fail-closed safety gate wired to HUD `CONFIRM` for irreversible actions (send/submit, delete, purchase/payment, credentials, quit with unsaved work, install/uninstall, overwrite, terminal exec, security settings), `Face Lock` (`inputlock`) refusal, assistant process-tree exclusion, undo registration for reversible edits, per-step timing logs under `runs/` (gitignored), **inline `STOP`** on the TASKS row and active sensor bar, voice *"stop"*, and **`Esc` twice within 1 second** (releases held keys immediately).
+- **Limits**: default budgets are `max_steps: 20` and `max_minutes: 3.0`. On macOS and Linux, `screen_task` returns `status=failed` plainly stating that Windows UI Automation is required.
+
+---
+
 ## 🔒 Your Data
 
 Everything stays on your machine. There is no MARK server, no telemetry and no account.
@@ -1113,6 +1135,7 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | What the assistant remembers about you | `memory/long_term.json` | Delete the file to make it forget everything. |
 | Background tasks, their checkpoints and saved pages | `memory/tasks/` | Delete a task's files to remove it; finished tasks beyond the latest 100 are pruned. |
 | Task reports | `reports/` | Plain Markdown. |
+| Screen-agent step logs & checkpoints | `runs/`, `memory/screen_tasks/` | Local JSONL timing logs and task state (gitignored; keys and password values scrubbed/omitted). |
 | Your routines and quiet hours | `memory/routines.json` | Delete it and the built-in routines are recreated from your settings. |
 | Your unlock PIN | `config/api_keys.json` (`lock_pin`) | Only a salted PBKDF2 hash — the PIN itself is never written anywhere. |
 | How the HUD looks | `config/api_keys.json` (`ui_look`) | Colour, centre, panels, motion — nothing personal. |
@@ -1139,5 +1162,4 @@ Engineered by a developer building a real-world JARVIS-style assistant.
 
 | Platform | Link |
 | --- | --- |
-| YouTube | [@FatihMakes](https://www.youtube.com/@FatihMakes) |
-| Instagram | [@fatihmakes](https://www.instagram.com/fatihmakes) |
+| Instagram | [@veridic.26](https://www.instagram.com/veridic.26/) |

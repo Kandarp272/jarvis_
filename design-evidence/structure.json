@@ -1,0 +1,516 @@
+{
+  "navigation": {
+    "destinations": [
+      "chat",
+      "notices",
+      "activity",
+      "history",
+      "tasks",
+      "systems",
+      "windows",
+      "network",
+      "status",
+      "setup",
+      "controls"
+    ],
+    "count": 11,
+    "groupRules": 2
+  },
+  "desktop": {
+    "windowTitle": "JARVIS — MARK LVIII",
+    "windowSize": {
+      "w": 980,
+      "h": 700
+    },
+    "minimumSize": {
+      "w": 820,
+      "h": 580
+    },
+    "bands": {
+      "masthead": {
+        "class": "HeaderBar",
+        "objectName": "",
+        "geometry": {
+          "x": 0,
+          "y": 0,
+          "w": 980,
+          "h": 54
+        },
+        "visible": true
+      },
+      "navRail": {
+        "class": "NavRail",
+        "objectName": "NavRail",
+        "geometry": {
+          "x": 10,
+          "y": 64,
+          "w": 118,
+          "h": 564
+        },
+        "visible": true
+      },
+      "stageWell": {
+        "class": "StageWell",
+        "objectName": "StageWell",
+        "geometry": {
+          "x": 138,
+          "y": 64,
+          "w": 532,
+          "h": 424
+        },
+        "visible": true
+      },
+      "chatDock": {
+        "class": "QFrame",
+        "objectName": "ChatDock",
+        "geometry": {
+          "x": 138,
+          "y": 496,
+          "w": 532,
+          "h": 132
+        },
+        "visible": true
+      },
+      "rightRail": {
+        "class": "QWidget",
+        "objectName": "",
+        "geometry": {
+          "x": 680,
+          "y": 64,
+          "w": 290,
+          "h": 564
+        },
+        "visible": true
+      },
+      "noticeBoard": {
+        "class": "NoticeBoard",
+        "objectName": "NoticeBoard",
+        "geometry": {
+          "x": 680,
+          "y": 64,
+          "w": 290,
+          "h": 73
+        },
+        "visible": true
+      },
+      "railStack": {
+        "class": "QStackedWidget",
+        "objectName": "",
+        "geometry": {
+          "x": 680,
+          "y": 147,
+          "w": 290,
+          "h": 318
+        },
+        "visible": true
+      },
+      "commandPanel": {
+        "class": "HoloPanel",
+        "objectName": "",
+        "geometry": {
+          "x": 680,
+          "y": 475,
+          "w": 290,
+          "h": 153
+        },
+        "visible": true
+      },
+      "footerDock": {
+        "class": "Dock",
+        "objectName": "",
+        "geometry": {
+          "x": 0,
+          "y": 638,
+          "w": 980,
+          "h": 62
+        },
+        "visible": true
+      }
+    }
+  },
+  "compact": {
+    "windowSize": {
+      "w": 820,
+      "h": 580
+    },
+    "bands": {
+      "masthead": {
+        "class": "HeaderBar",
+        "objectName": "",
+        "geometry": {
+          "x": 0,
+          "y": 0,
+          "w": 820,
+          "h": 54
+        },
+        "visible": true
+      },
+      "navRail": {
+        "class": "NavRail",
+        "objectName": "NavRail",
+        "geometry": {
+          "x": 10,
+          "y": 64,
+          "w": 118,
+          "h": 444
+        },
+        "visible": true
+      },
+      "stageWell": {
+        "class": "StageWell",
+        "objectName": "StageWell",
+        "geometry": {
+          "x": 138,
+          "y": 64,
+          "w": 372,
+          "h": 304
+        },
+        "visible": true
+      },
+      "chatDock": {
+        "class": "QFrame",
+        "objectName": "ChatDock",
+        "geometry": {
+          "x": 138,
+          "y": 376,
+          "w": 372,
+          "h": 132
+        },
+        "visible": true
+      },
+      "rightRail": {
+        "class": "QWidget",
+        "objectName": "",
+        "geometry": {
+          "x": 520,
+          "y": 64,
+          "w": 290,
+          "h": 444
+        },
+        "visible": true
+      },
+      "noticeBoard": {
+        "class": "NoticeBoard",
+        "objectName": "NoticeBoard",
+        "geometry": {
+          "x": 520,
+          "y": 64,
+          "w": 290,
+          "h": 109
+        },
+        "visible": true
+      },
+      "railStack": {
+        "class": "QStackedWidget",
+        "objectName": "",
+        "geometry": {
+          "x": 520,
+          "y": 183,
+          "w": 290,
+          "h": 162
+        },
+        "visible": true
+      },
+      "commandPanel": {
+        "class": "HoloPanel",
+        "objectName": "",
+        "geometry": {
+          "x": 520,
+          "y": 355,
+          "w": 290,
+          "h": 153
+        },
+        "visible": true
+      },
+      "footerDock": {
+        "class": "Dock",
+        "objectName": "",
+        "geometry": {
+          "x": 0,
+          "y": 518,
+          "w": 820,
+          "h": 62
+        },
+        "visible": true
+      }
+    },
+    "chatEntries": 2
+  },
+  "states": {
+    "navStartup": {
+      "railPage": "activity",
+      "selected": [
+        "activity"
+      ],
+      "selectedCount": 1
+    },
+    "navAfterSelectSystems": {
+      "selected": [
+        "systems"
+      ],
+      "selectedStyle": "QPushButton { background: #26241f; color: #faf5e9; border: none; border-left: 2px solid #ece3cb; text-align: left; padding: 0 10px; }QPushButton:hover { color: #faf5e9; background: #26241f; }",
+      "unselectedStyle": "QPushButton { background: #26241f; color: #faf5e9; border: none; border-left: 2px solid #ece3cb; text-align: left; padding: 0 10px; }QPushButton:hover { color: #faf5e9; background: #26241f; }"
+    },
+    "noticeBoardEmpty": {
+      "height": 73,
+      "geometry": {
+        "x": 680,
+        "y": 64,
+        "w": 290,
+        "h": 73
+      },
+      "rowsTotal": 0,
+      "rowsInViewport": 0,
+      "rowHeights": [],
+      "scrollViewportHeight": 0,
+      "scrollViewportGeometry": {
+        "x": 680,
+        "y": 64,
+        "w": 640,
+        "h": 0
+      },
+      "emptyStateVisible": true,
+      "rows": []
+    },
+    "noticeBoardTwoRows": {
+      "height": 109,
+      "geometry": {
+        "x": 680,
+        "y": 64,
+        "w": 290,
+        "h": 109
+      },
+      "rowsTotal": 2,
+      "rowsInViewport": 2,
+      "rowHeights": [
+        32,
+        32
+      ],
+      "scrollViewportHeight": 70,
+      "scrollViewportGeometry": {
+        "x": 688,
+        "y": 95,
+        "w": 274,
+        "h": 70
+      },
+      "emptyStateVisible": false,
+      "rows": [
+        {
+          "title": "Build finished",
+          "unread": true,
+          "expanded": false,
+          "geometry": {
+            "x": 688,
+            "y": 95,
+            "w": 274,
+            "h": 32
+          },
+          "inScrollViewport": true
+        },
+        {
+          "title": "Morning briefing",
+          "unread": true,
+          "expanded": false,
+          "geometry": {
+            "x": 688,
+            "y": 131,
+            "w": 274,
+            "h": 32
+          },
+          "inScrollViewport": true
+        }
+      ]
+    },
+    "noticeBoardOneAcknowledged": {
+      "height": 109,
+      "geometry": {
+        "x": 680,
+        "y": 64,
+        "w": 290,
+        "h": 109
+      },
+      "rowsTotal": 2,
+      "rowsInViewport": 2,
+      "rowHeights": [
+        32,
+        32
+      ],
+      "scrollViewportHeight": 70,
+      "scrollViewportGeometry": {
+        "x": 688,
+        "y": 95,
+        "w": 274,
+        "h": 70
+      },
+      "emptyStateVisible": false,
+      "rows": [
+        {
+          "title": "Build finished",
+          "unread": true,
+          "expanded": false,
+          "geometry": {
+            "x": 688,
+            "y": 95,
+            "w": 274,
+            "h": 32
+          },
+          "inScrollViewport": true
+        },
+        {
+          "title": "Morning briefing",
+          "unread": false,
+          "expanded": false,
+          "geometry": {
+            "x": 688,
+            "y": 131,
+            "w": 274,
+            "h": 32
+          },
+          "inScrollViewport": true
+        }
+      ]
+    },
+    "chatDockEmpty": {
+      "placeholder": "The conversation will appear here.",
+      "visible": true,
+      "font": {
+        "requestedFamilies": [
+          "Georgia",
+          "Times New Roman",
+          "DejaVu Serif"
+        ],
+        "resolvedFamily": "Georgia",
+        "pixelSize": 15,
+        "pointSize": 11.0,
+        "weight": 400,
+        "italic": true,
+        "letterSpacingPx": 0.0
+      }
+    },
+    "chatDockPopulated": {
+      "entries": 2,
+      "windowWidth": 980
+    },
+    "contentOpen": {
+      "bands": {
+        "masthead": {
+          "class": "HeaderBar",
+          "objectName": "",
+          "geometry": {
+            "x": 0,
+            "y": 0,
+            "w": 980,
+            "h": 54
+          },
+          "visible": true
+        },
+        "navRail": {
+          "class": "NavRail",
+          "objectName": "NavRail",
+          "geometry": {
+            "x": 10,
+            "y": 64,
+            "w": 118,
+            "h": 564
+          },
+          "visible": true
+        },
+        "stageWell": {
+          "class": "StageWell",
+          "objectName": "StageWell",
+          "geometry": {
+            "x": 138,
+            "y": 64,
+            "w": 532,
+            "h": 302
+          },
+          "visible": true
+        },
+        "chatDock": {
+          "class": "QFrame",
+          "objectName": "ChatDock",
+          "geometry": {
+            "x": 138,
+            "y": 496,
+            "w": 532,
+            "h": 132
+          },
+          "visible": true
+        },
+        "rightRail": {
+          "class": "QWidget",
+          "objectName": "",
+          "geometry": {
+            "x": 680,
+            "y": 64,
+            "w": 290,
+            "h": 564
+          },
+          "visible": true
+        },
+        "noticeBoard": {
+          "class": "NoticeBoard",
+          "objectName": "NoticeBoard",
+          "geometry": {
+            "x": 680,
+            "y": 64,
+            "w": 290,
+            "h": 109
+          },
+          "visible": true
+        },
+        "railStack": {
+          "class": "QStackedWidget",
+          "objectName": "",
+          "geometry": {
+            "x": 680,
+            "y": 183,
+            "w": 290,
+            "h": 282
+          },
+          "visible": true
+        },
+        "commandPanel": {
+          "class": "HoloPanel",
+          "objectName": "",
+          "geometry": {
+            "x": 680,
+            "y": 475,
+            "w": 290,
+            "h": 153
+          },
+          "visible": true
+        },
+        "footerDock": {
+          "class": "Dock",
+          "objectName": "",
+          "geometry": {
+            "x": 0,
+            "y": 638,
+            "w": 980,
+            "h": 62
+          },
+          "visible": true
+        }
+      },
+      "contentVisible": true,
+      "splitterSizes": [
+        302,
+        112,
+        0
+      ],
+      "contentGeometry": {
+        "x": 138,
+        "y": 376,
+        "w": 532,
+        "h": 112
+      },
+      "chatDockGeometry": {
+        "x": 138,
+        "y": 496,
+        "w": 532,
+        "h": 132
+      }
+    }
+  }
+}

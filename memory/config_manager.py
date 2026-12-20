@@ -122,8 +122,8 @@ def is_configured() -> bool:
 
 
 def get_assistant_name() -> str:
-    """Return the configured assistant name, or 'JARVIS' if not set."""
-    return load_api_keys().get("assistant_name", "JARVIS") or "JARVIS"
+    """Return the configured assistant name, or 'Veridic 1.0' if not set."""
+    return load_api_keys().get("assistant_name", "Veridic 1.0") or "Veridic 1.0"
 
 
 def get_user_name() -> str:
@@ -136,7 +136,7 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
     """Persist assistant name and user name to config."""
     ensure_config_dir()
     data = _read_for_write()
-    data["assistant_name"] = assistant_name.strip() or "JARVIS"
+    data["assistant_name"] = assistant_name.strip() or "Veridic 1.0"
     data["user_name"] = user_name.strip()
     _write_config(data)
 
@@ -166,8 +166,31 @@ def save_voice(voice_name: str) -> None:
     _write_config(data)
 
 
+def get_setting(key: str, default=None):
+    """Read one setting from config/api_keys.json with a default."""
+    return load_api_keys().get(key, default)
+
+
+@_locked
+def save_setting(key: str, value) -> None:
+    """Persist one setting without touching the other keys."""
+    ensure_config_dir()
+    data = _read_for_write()
+    data[key] = value
+    _write_config(data)
+
+
+@_locked
+def save_settings(values: dict) -> None:
+    """Persist several settings in one atomic write."""
+    ensure_config_dir()
+    data = _read_for_write()
+    data.update(values or {})
+    _write_config(data)
+
+
 def get_wake_word_enabled() -> bool:
-    """Whether local wake-word gating is on (assistant sleeps until 'Hey Jarvis')."""
+    """Whether local wake-word gating is on."""
     return load_api_keys().get("wake_word_enabled", False)
 
 
@@ -188,26 +211,26 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("deck", "face", "core")
+HUD_STYLES = ("face", "orb", "deck", "core")
 
 
 def get_hud_style() -> str:
     """Which centrepiece the HUD draws: the animated head, or the reactor core.
 
-    Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
-    with; anyone who preferred the older look can switch back in ⚙ and the
-    choice survives a restart.
+    Taste, not capability — all render in the same software painter and cost
+    about the same. Defaults to the animated face (Playbill Desk); anyone who
+    preferred the deck or reactor core can switch back in ⚙ and the choice
+    survives a restart.
     """
-    # Mark 58: the Deck is the look a new install starts with; a choice
-    # already made (the head, the reactor) is kept.
-    v = str(load_api_keys().get("hud_style", "deck")).strip().lower()
-    return v if v in HUD_STYLES else "deck"
+    # Playbill Desk: the face is the look a new install starts with; a choice
+    # already made (deck, core) is kept.
+    v = str(load_api_keys().get("hud_style", "face")).strip().lower()
+    return v if v in HUD_STYLES else "face"
 
 
 def save_hud_style(style: str) -> None:
     s = str(style or "").strip().lower()
-    _save_flag("hud_style", s if s in HUD_STYLES else "deck")
+    _save_flag("hud_style", s if s in HUD_STYLES else "face")
 
 
 def get_ui_scale() -> float:
@@ -677,19 +700,15 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
 # One dict under "ui_look", so a new option is one default here and nothing
 # else; an unknown or broken value falls back to its default, never an error.
 UI_LOOK_DEFAULTS = {
+    "appearance": "dark",
     "panels": "hud",        # hud | classic
     "motion": "full",       # full | calm | off
-    "backdrop": "grid",     # grid | hex | stars | plain
-    "glow": 70,             # 0-100
-    "glass": 55,            # 0-100: how solid the panels are
-    "parallax": True,
-    "scanlines": True,
-    "boot": True,
     "modules": {"systems": True, "windows": True, "network": True,
                 "status": True, "tasks": True},
 }
-_UI_LOOK_CHOICES = {"panels": ("hud", "classic"), "motion": ("full", "calm", "off"),
-                    "backdrop": ("grid", "hex", "stars", "plain")}
+# Retired Playbill cull keys (backdrop, glow, glass, parallax, scanlines, boot)
+# are simply ignored when found in a saved config.
+_UI_LOOK_CHOICES = {"appearance": ("dark", "light", "system"), "panels": ("hud", "classic"), "motion": ("full", "calm", "off")}
 
 
 def get_ui_look() -> dict:
@@ -716,3 +735,44 @@ def get_ui_look() -> dict:
 
 def save_ui_look(look: dict) -> None:
     _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})
+
+
+# ── Native screen agent (core/screen_agent) ──────────────────────────────────
+SCREEN_AGENT_DEFAULTS = {
+    "drive_mode": False,
+    "whole_screen_capture": False,
+    "max_steps": 20,
+    "max_minutes": 3.0,
+}
+
+
+def get_screen_agent_settings() -> dict:
+    raw = load_api_keys().get("screen_agent")
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        max_steps = max(1, min(100, int(raw.get("max_steps", SCREEN_AGENT_DEFAULTS["max_steps"]))))
+    except (TypeError, ValueError):
+        max_steps = SCREEN_AGENT_DEFAULTS["max_steps"]
+    try:
+        max_minutes = max(0.5, min(30.0, float(raw.get("max_minutes", SCREEN_AGENT_DEFAULTS["max_minutes"]))))
+    except (TypeError, ValueError):
+        max_minutes = SCREEN_AGENT_DEFAULTS["max_minutes"]
+    return {
+        "drive_mode": bool(raw.get("drive_mode", False)),
+        "whole_screen_capture": bool(raw.get("whole_screen_capture", False)),
+        "max_steps": max_steps,
+        "max_minutes": max_minutes,
+    }
+
+
+def save_screen_agent_settings(settings: dict) -> None:
+    cur = get_screen_agent_settings()
+    for k in SCREEN_AGENT_DEFAULTS:
+        if k in settings:
+            cur[k] = settings[k]
+    _save_flag("screen_agent", {
+        "drive_mode": bool(cur["drive_mode"]),
+        "whole_screen_capture": bool(cur["whole_screen_capture"]),
+        "max_steps": max(1, min(100, int(cur["max_steps"]))),
+        "max_minutes": max(0.5, min(30.0, float(cur["max_minutes"]))),
+    })

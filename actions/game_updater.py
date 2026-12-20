@@ -810,7 +810,7 @@ def _schedule_daily_update(hour: int = 3, minute: int = 0) -> str:
 
 
 def _schedule_windows(hour: int, minute: int) -> str:
-    task_name   = "JARVIS_GameUpdater"
+    task_name   = "VERIDIC_GameUpdater"
     script_path = Path(__file__).resolve()
     subprocess.run(["schtasks", "/Delete", "/TN", task_name, "/F"], capture_output=True, **_CNW)
     for extra in (["/RL", "HIGHEST", "/RU", "SYSTEM"], []):
@@ -860,7 +860,7 @@ def _schedule_mac(hour: int, minute: int) -> str:
 
 def _schedule_linux(hour: int, minute: int) -> str:
     script_path = Path(__file__).resolve()
-    marker      = "# JARVIS_GameUpdater"
+    marker      = "# VERIDIC_GameUpdater"
     cron_entry  = f"{minute} {hour} * * * {sys.executable} {script_path} --scheduled  {marker}"
     try:
         existing = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
@@ -880,7 +880,7 @@ def _schedule_linux(hour: int, minute: int) -> str:
 def _cancel_scheduled_update() -> str:
     if is_windows():
         result = subprocess.run(
-            ["schtasks", "/Delete", "/TN", "JARVIS_GameUpdater", "/F"],
+            ["schtasks", "/Delete", "/TN", "VERIDIC_GameUpdater", "/F"],
             capture_output=True, text=True, **_CNW
         )
         return ("Scheduled update cancelled."
@@ -896,7 +896,7 @@ def _cancel_scheduled_update() -> str:
     try:
         existing = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
         lines    = [l for l in existing.stdout.splitlines()
-                    if "JARVIS_GameUpdater" not in l]
+                    if "VERIDIC_GameUpdater" not in l]
         subprocess.run(["crontab", "-"],
                        input="\n".join(lines) + "\n", text=True)
         return "Scheduled update cancelled."
@@ -907,7 +907,7 @@ def _cancel_scheduled_update() -> str:
 def _get_schedule_status() -> str:
     if is_windows():
         result = subprocess.run(
-            ["schtasks", "/Query", "/TN", "JARVIS_GameUpdater", "/FO", "LIST"],
+            ["schtasks", "/Query", "/TN", "VERIDIC_GameUpdater", "/FO", "LIST"],
             capture_output=True, text=True, **_CNW
         )
         if result.returncode != 0:
@@ -925,9 +925,9 @@ def _get_schedule_status() -> str:
 
     try:
         result = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
-        if "JARVIS_GameUpdater" in result.stdout:
+        if "VERIDIC_GameUpdater" in result.stdout:
             for line in result.stdout.splitlines():
-                if "JARVIS_GameUpdater" in line:
+                if "VERIDIC_GameUpdater" in line:
                     return f"Game update is scheduled: {line.split('#')[0].strip()}"
         return "No scheduled game update found."
     except Exception:

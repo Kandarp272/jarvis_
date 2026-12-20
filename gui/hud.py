@@ -19,7 +19,7 @@ import psutil
 from PyQt6.QtCore import (
     QEasingCurve, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
     QPoint, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
-    QUrl, pyqtSignal,
+    QUrl, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
@@ -39,24 +39,69 @@ from gui.theme import (
     qcol,
 )
 
-from gui.style import blend, chamfer, px_font, with_alpha
+from gui.style import blend, chamfer, elide_caption, px_font, serif_font, with_alpha
 
 try:
     from gui.reactor import Reactor3D
 except Exception:      # pragma: no cover — the classic core still draws
     Reactor3D = None
 
+try:
+    from gui.orb import LivingOrb
+except Exception:      # pragma: no cover
+    LivingOrb = None
+
+
+class StageWell(QFrame):
+    """Borderless avatar stage sitting directly on `C.BG`. Holds the
+    HUD/camera/video stack and optional compact bottom status strip."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("StageWell")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(0)
+
+    def add_stage(self, widget: QWidget) -> None:
+        self._lay.addWidget(widget, 1)
+
+    def add_bottom(self, widget: QWidget) -> None:
+        """A small centred strip under the stage (the interactive state pill)."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 2, 0, 6)
+        row.setSpacing(0)
+        row.addStretch(1)
+        row.addWidget(widget)
+        row.addStretch(1)
+        self._lay.addLayout(row)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.fillRect(self.rect(), qcol(C.BG))
+        p.end()
+
 
 class HudCanvas(QWidget):
-    def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
+    def __init__(self, face_path: str, assistant_name: str = "VERIDIC 1.0", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        self.setMinimumSize(300, 300)
+        self.setMinimumSize(120, 120)
+        self.face_height = 320
+        self._size_animation = QVariantAnimation(self)
+        self._size_animation.setDuration(350)
+        self._size_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._size_animation.valueChanged.connect(self._resize_face)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.muted    = False
         self.speaking = False
         self.state    = "INITIALISING"
+        self._caption_text = ""   # interim spoken words; "" → state-word fallback
+        self.show_caption = True  # False in conversation view to avoid duplicate text
         self._assistant_name = assistant_name
 
         # The holographic head that fills the HUD. If it could not be imported
@@ -77,6 +122,24 @@ class HudCanvas(QWidget):
                 self._reactor = Reactor3D()
             except Exception:
                 self._reactor = None
+
+        self._orb = None
+        if LivingOrb is not None:
+            try:
+                self._orb = LivingOrb()
+            except Exception:
+                self._orb = None
+
+        # Cross-fade state for instant, silky Avatar <-> Orb switches.
+        self._prev_style: str | None = None
+        self._swap_t = 1.0
+        self._swap_anim = QVariantAnimation(self)
+        self._swap_anim.setDuration(260)
+        self._swap_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._swap_anim.valueChanged.connect(self._on_swap_tick)
+        self._swap_anim.finished.connect(self._on_swap_done)
+        self._paint_ms = 6.0
+        self._amp_vel = 0.0
 
         # Which centrepiece to draw. Read once here and changed live by the
         # settings toggle; the avatar object is kept either way so switching
@@ -101,10 +164,6 @@ class HudCanvas(QWidget):
         # Rescaled-face cache: the smooth rescale is expensive, so we keep the
         # last result and only rebuild it when the (quantised) size changes.
 
-        # Static grid-dot layer, pre-rendered once per size/theme into a pixmap
-        # so paintEvent blits it in one call instead of thousands of drawPoint()s.
-        self._grid_cache: QPixmap | None = None
-        self._grid_key = None
         # Repaint throttle counter (idle frames drop to ~20 Hz — see _step()).
         self._paint_tick = 0
 
@@ -119,20 +178,58 @@ class HudCanvas(QWidget):
         self._base_scale = 1.0    # slow "breathing" target; amp is added per-frame
         self._base_halo  = 55.0
 
-        # Mark 58 HUD: motion phase (scaled by the user's motion choice), the
-        # start-up build, the lines to the panels and the cursor's pull.
+        # Motion phase (scaled by the user's motion choice). Boot, parallax,
+        # motes and connector pulses are retired with the flat-matte cull.
         self._mphase = 0.0
         self._boot_t0 = None
         self._lines: list = []
         self._par = (0.0, 0.0)
-        rnd = random.Random(5858)
-        self._motes = [(rnd.random(), rnd.random(), rnd.uniform(0.4, 1.4),
-                        rnd.uniform(0.7, 1.9), rnd.uniform(0, 6.3), rnd.random() < 0.3)
-                       for _ in range(42)]
 
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(16)
+
+    def _resize_face(self, height):
+        self.face_height = height
+        self.update()
+
+    def _on_swap_tick(self, value) -> None:
+        self._swap_t = float(value)
+        self.update()
+
+    def _on_swap_done(self) -> None:
+        self._swap_t = 1.0
+        self._prev_style = None
+        self.update()
+
+    def set_hud_style(self, style: str, animate: bool = True) -> None:
+        """Swap between face, orb, core, and deck without resetting state or audio."""
+        s = str(style or "face").strip().lower()
+        if s == self.hud_style:
+            return
+        if animate and self.isVisible():
+            self._prev_style = self.hud_style
+            self._swap_t = 0.0
+            self.hud_style = s
+            self._swap_anim.stop()
+            self._swap_anim.setStartValue(0.0)
+            self._swap_anim.setEndValue(1.0)
+            self._swap_anim.start()
+        else:
+            self._swap_anim.stop()
+            self._prev_style = None
+            self._swap_t = 1.0
+            self.hud_style = s
+            self.update()
+
+    def set_face_height(self, target, animate):
+        self._size_animation.stop()
+        if animate and self.isVisible() and self.face_height != target:
+            self._size_animation.setStartValue(self.face_height)
+            self._size_animation.setEndValue(target)
+            self._size_animation.start()
+        else:
+            self._resize_face(target)
 
     def glance(self, dx: float, dy: float, hold: float = 1.1) -> None:
         """Ask the avatar to look somewhere for a moment (see HoloAvatar.glance)."""
@@ -210,96 +307,64 @@ class HudCanvas(QWidget):
         if lv > self._live_amp:
             self._live_amp = lv
 
-    def _make_grid(self, W: int, H: int) -> QPixmap:
-        """Pre-render the static backdrop — atmosphere, workshop floor, bokeh
-        and the screen frame — once per size and theme, so paintEvent blits one
-        pixmap instead of redrawing a scene every frame.
+    def set_caption(self, text: str) -> None:
+        """Store the interim spoken-words caption (Qt thread — reached via
+        MainWindow._apply_caption from JarvisUI.set_caption's signal).
+        Empty text clears the caption; paint then falls back to the
+        state word on the same line. Never raises."""
+        try:
+            self._caption_text = str(text or "")
+        except Exception:
+            self._caption_text = ""
+        try:
+            self.update()
+        except Exception:
+            pass
 
-        The floor is a perspective grid receding to a horizon with two rows of
-        lights along it, after the workshop the HUD is modelled on; the bokeh
-        are out-of-focus lights, mostly cool with a few warm. The layout is
-        seeded, so it is the same scene on every launch."""
-        W, H = max(1, W), max(1, H)
-        pm = QPixmap(W, H)
-        pm.fill(qcol(C.BG))
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cx = W / 2
+    @staticmethod
+    def _wrap_caption(text: str, max_w: float, fm) -> list:
+        """Greedy word-wrap of `text` to `max_w` px under font metrics `fm`.
+        A single word wider than the line is split by characters, so the
+        result never exceeds the width and the loop always terminates."""
+        lines, cur = [], ""
+        for word in [w for w in str(text).split(" ") if w]:
+            while fm.horizontalAdvance(word) > max_w:
+                if cur:
+                    lines.append(cur)
+                    cur = ""
+                n = 1
+                while n < len(word) and fm.horizontalAdvance(word[:n + 1]) <= max_w:
+                    n += 1
+                lines.append(word[:n])
+                word = word[n:]
+            if not word:
+                continue
+            cand = word if not cur else cur + " " + word
+            if not cur or fm.horizontalAdvance(cand) <= max_w:
+                cur = cand
+            else:
+                lines.append(cur)
+                cur = word
+        if cur or not lines:
+            lines.append(cur)
+        return lines
 
-        g = QRadialGradient(cx, H * 0.42, max(W, H) * 0.62)
-        g.setColorAt(0.0, blend(C.PRI, 0.10))
-        g.setColorAt(0.55, blend(C.PRI, 0.035))
-        g.setColorAt(1.0, qcol(C.BG))
-        p.fillRect(QRectF(0, 0, W, H), QBrush(g))
-
-        hy, vy = H * 0.70, H * 0.52
-        p.save()
-        p.setClipRect(QRectF(0, hy, W, H - hy))
-        for i in range(-14, 15):
-            x = cx + i * W * 0.11
-            p.setPen(QPen(blend(C.PRI, 0.10 * (1 - abs(i) / 16)), 1))
-            p.drawLine(QLineF(cx + (x - cx) * 0.05, vy, x, H))
-        y, step = hy, 5.0
-        while y < H:
-            k = (y - hy) / max(1.0, H - hy)
-            p.setPen(QPen(blend(C.PRI, 0.03 + 0.09 * k), 1))
-            p.drawLine(QLineF(0, y, W, y))
-            y += step
-            step *= 1.28
-        p.setPen(Qt.PenStyle.NoPen)
-        for side in (-1, 1):
-            for j in range(3, 12):
-                t = j / 11
-                x = cx + side * (W * 0.16 + t * t * W * 0.26)
-                yy = hy + (H - hy) * t * t
-                rr = (0.6 + 1.4 * t) * 3
-                gg = QRadialGradient(x, yy, rr)
-                gg.setColorAt(0.0, with_alpha(C.WHITE, 0.30 * (0.3 + t)))
-                gg.setColorAt(0.35, with_alpha(C.PRI, 0.12 * (0.3 + t)))
-                gg.setColorAt(1.0, with_alpha(C.PRI, 0.0))
-                p.setBrush(QBrush(gg))
-                p.drawEllipse(QPointF(x, yy), rr, rr)
-        p.restore()
-
-        lg = QLinearGradient(0, 0, W, 0)
-        lg.setColorAt(0.0, with_alpha(C.PRI, 0.0))
-        lg.setColorAt(0.5, with_alpha(C.PRI, 0.35))
-        lg.setColorAt(1.0, with_alpha(C.PRI, 0.0))
-        p.setPen(QPen(QBrush(lg), 1))
-        p.drawLine(QLineF(0, hy, W, hy))
-
-        rnd = random.Random(57)
-        p.setPen(Qt.PenStyle.NoPen)
-        for _ in range(int(W * H / 9000)):
-            x, yy = rnd.uniform(0, W), rnd.uniform(0, H * 0.72)
-            rr = rnd.uniform(0.8, 3.2) * 3
-            warm = rnd.random() < 0.12
-            c = C.ACC2 if warm else (C.WHITE if rnd.random() < 0.3 else C.PRI)
-            a = rnd.uniform(0.08, 0.40)
-            gg = QRadialGradient(x, yy, rr)
-            gg.setColorAt(0.0, with_alpha(c, a))
-            gg.setColorAt(1.0, with_alpha(c, 0.0))
-            p.setBrush(QBrush(gg))
-            p.drawEllipse(QPointF(x, yy), rr, rr)
-
-        # the screen's edge: a thin chamfered frame with lit corners
-        m, cut, arm = 6, 16, 46
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(blend(C.PRI, 0.20), 1))
-        p.drawPolygon(chamfer(QRectF(m, m, W - 2 * m, H - 2 * m), cut, ("tl", "tr", "br", "bl")))
-        p.setPen(QPen(blend(C.PRI, 0.9), 1.8))
-        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
-            x0 = m if sx > 0 else W - m
-            y0 = m if sy > 0 else H - m
-            p.drawLine(QLineF(x0, y0 + sy * (cut + arm), x0, y0 + sy * cut))
-            p.drawLine(QLineF(x0, y0 + sy * cut, x0 + sx * cut, y0))
-        p.setFont(px_font(10, QFont.Weight.DemiBold, spacing=2.2))
-        p.setPen(QPen(blend(C.PRI, 0.55)))
-        p.drawText(QRectF(m + 24, m + 8, 260, 16), Qt.AlignmentFlag.AlignVCenter, "VOICE INTERFACE")
-        p.end()
-        return pm
+    def _fit_caption_lines(self, raw: str, max_w: float, fm) -> list:
+        """At most two caption lines: elide_caption's 110-char tail budget,
+        shrunk until the wrapped text fits two lines at this width. The
+        ellipsis/step-down keeps the most recent words (word-boundary
+        trimming happens inside elide_caption on each re-elision)."""
+        budget = 110
+        lines = self._wrap_caption(elide_caption(raw, budget), max_w, fm)
+        while len(lines) > 2 and budget > 20:
+            budget = max(20, min(budget - 1, int(budget * 2 / len(lines)) - 2))
+            lines = self._wrap_caption(elide_caption(raw, budget), max_w, fm)
+        return lines[-2:] if len(lines) > 2 else lines
 
     def _step(self):
+        if not self.isVisible() or self.window().isMinimized():
+            self._step_t = time.time()
+            return
         self._tick += 1
         now = time.time()
 
@@ -309,10 +374,10 @@ class HudCanvas(QWidget):
         # level the audio threads pushed in.
         v_open = v_wide = v_level = None
         v_seq = None
-        sched = self._visemes
+        sched = self._visemes if self.speaking else None
         if sched is not None:
             frames, t0, hop = sched
-            i = int((now - t0) / hop)
+            i = math.floor((now - t0) / hop)
             if 0 <= i < len(frames):
                 # Hand over *every* frame since the last tick, not just the one
                 # under the cursor. This timer runs at 60 Hz but the paint is
@@ -333,42 +398,46 @@ class HudCanvas(QWidget):
                 self._vis_i = None
 
         # Audio threads push peaks into _live_amp; decay it toward silence so
-        # gaps between chunks fade out instead of freezing, then smooth it.
-        self._live_amp *= 0.86
-        self._amp_disp += (self._live_amp - self._amp_disp) * 0.45
-        amp = self._amp_disp
-
-        # The avatar animates off the very same smoothed level the waveform
-        # uses — one audio source, so the mouth can never drift out of sync.
+        # gaps between chunks fade out instead of freezing, then smooth with a
+        # critically damped spring for liquid, jitter-free responsiveness.
         dt = now - self._step_t
         self._step_t = now
+        dt_c = min(0.08, max(0.001, dt))
+        self._live_amp *= 0.86 ** (dt_c / 0.016)
+        k_a = 190.0 if self._live_amp > self._amp_disp else 95.0
+        d_a = 2.0 * math.sqrt(k_a) * 0.90
+        self._amp_vel += (k_a * (self._live_amp - self._amp_disp) - d_a * self._amp_vel) * dt_c
+        self._amp_disp = max(0.0, min(1.0, self._amp_disp + self._amp_vel * dt_c))
+        amp = self._amp_disp
+
         # Integrated, not derived from absolute time: multiplying wall-clock by
         # a rate that changes with state jumps the rings the instant JARVIS
         # starts talking. Same lesson the head's sway taught.
-        self._core_phase += min(0.10, max(0.0, dt))
+        self._core_phase += dt_c
+        motion = 1.0
         try:
             from gui.look import LOOK
-            self._mphase += min(0.10, max(0.0, dt)) * LOOK.motion
-            if LOOK.get("parallax", True) and LOOK.motion > 0 and self.isVisible():
-                from PyQt6.QtGui import QCursor
-                win = self.window()
-                c = win.mapFromGlobal(QCursor.pos())
-                tx = max(-1.0, min(1.0, (c.x() - win.width() / 2) / max(1, win.width() / 2)))
-                ty = max(-1.0, min(1.0, (c.y() - win.height() / 2) / max(1, win.height() / 2)))
-            else:
-                tx = ty = 0.0
-            px, py = self._par
-            self._par = (px + (tx - px) * 0.06, py + (ty - py) * 0.06)
+            motion = float(LOOK.motion)
+            self._mphase += dt_c * motion
         except Exception:
             pass
 
-        if self._avatar is not None and self.hud_style == "face":
+        swapping = self._prev_style is not None and self._swap_t < 1.0
+        need_face = self.hud_style == "face" or (swapping and self._prev_style == "face")
+        need_orb = self.hud_style == "orb" or (swapping and self._prev_style == "orb")
+        need_reactor = self.hud_style in ("core", "deck") or (swapping and self._prev_style in ("core", "deck"))
+
+        if self._avatar is not None and need_face:
             self._avatar.step(dt, amp, speaking=self.speaking,
                               muted=self.muted, state=self.state,
                               v_open=v_open, v_wide=v_wide or 0.0,
                               v_level=v_level, v_seq=v_seq,
                               v_hop=(sched[2] if sched is not None else 0.02))
-        else:
+        if self._orb is not None and need_orb:
+            self._orb.step(dt_c, amp, speaking=self.speaking,
+                           muted=self.muted, state=self.state,
+                           v_open=v_open, motion=motion)
+        if need_reactor:
             if self._reactor is not None:
                 self._reactor.step(dt, self.speaking,
                                    self.state in ("THINKING", "PROCESSING"), self.muted)
@@ -406,23 +475,24 @@ class HudCanvas(QWidget):
         else:
             _blinked = False
 
-        # Repaint throttling — advancing the animation state above is cheap at
-        # 60 Hz, but the paint is heavy. Active (speaking, audio, thinking) runs
-        # at ~30 Hz, which is the frame rate animation has used for talking
-        # characters forever and is indistinguishable here; idle drops to ~20 Hz
-        # so a sleeping HUD stops pinning a CPU core. The visuals stay smooth
-        # either way because the animation state keeps stepping at 60 Hz.
-        self._paint_tick = (self._paint_tick + 1) % 6
-        active = (self.speaking or amp > 0.02
-                  or self.state in ("THINKING", "PROCESSING"))
-        if _blinked or (self._paint_tick % 2 == 0 if active
-                        else self._paint_tick % 3 == 0):
-            # Nothing is on screen when the window is hidden or minimised, so
-            # rendering the avatar into it is pure waste — and this app is meant
-            # to sit running all day. The animation state above keeps stepping,
-            # so it picks up mid-motion instead of snapping when you come back.
-            if self._on_screen():
-                self.update()
+        # Adaptive frame pacing: run true 60 FPS whenever paint cost stays fast,
+        # and back off cleanly only if a frame is genuinely heavy.
+        self._paint_tick = (self._paint_tick + 1) % 24
+        blinking = self._avatar is not None and self._avatar._blink > 0.01
+        animating = (
+            (self._size_animation.state() == QVariantAnimation.State.Running if hasattr(self, "_size_animation") else False)
+            or swapping
+        )
+        active = (self.speaking or amp > 0.015 or blinking or animating
+                  or self.state in ("THINKING", "PROCESSING", "LISTENING"))
+        if active:
+            stride = 1 if self._paint_ms < 14.0 else (2 if self._paint_ms < 26.0 else 3)
+        elif self.hud_style == "orb" and self._paint_ms < 15.0:
+            stride = 2
+        else:
+            stride = 3 if self._paint_ms < 18.0 else 6
+        if _blinked or self._paint_tick % stride == 0:
+            self.update()
 
     def _on_screen(self) -> bool:
         """True only when this canvas can actually be seen by the user."""
@@ -480,9 +550,8 @@ class HudCanvas(QWidget):
         self._lines = [list(l) for l in (lines or [])]
 
     def start_boot(self) -> None:
-        from gui.look import LOOK
-        if LOOK.get("boot", True) and LOOK.motion > 0:
-            self._boot_t0 = time.time()
+        """Build-up animation retired (flat matte); kept for existing callers."""
+        self._boot_t0 = None
 
     def _boot(self, start: float, dur: float = 0.38) -> float:
         """How far one layer of the core has built itself, 0..1, smoothed."""
@@ -502,6 +571,21 @@ class HudCanvas(QWidget):
         sy = min(cy + fw * 0.38, H - 74.0)
         band_t = 30.0
         band_h = max(60.0, sy - 14.0 - band_t)
+        if self.hud_style in ("face", "orb"):
+            has_cap = bool(self.show_caption and self._caption_text and not self.muted)
+            has_wave = bool(not self.muted and (self.speaking or self.state == "LISTENING"
+                                                or self._amp_disp >= 0.025))
+            has_think = bool(not self.muted and self.state in ("THINKING", "PROCESSING"))
+            band_t = min(14.0, H * 0.05)
+            reserved = 10.0
+            if has_cap:
+                reserved += 50.0
+            if has_wave:
+                reserved += 28.0
+            elif has_think:
+                reserved += 18.0
+            sy = max(band_t + 4.0, H - reserved)
+            band_h = max(4.0, sy - band_t - 6.0)
         return W, H, cx, sy, band_t, band_h
 
     def core_geometry(self):
@@ -513,8 +597,11 @@ class HudCanvas(QWidget):
             r = min(W * (0.33 if LOOK.hud else 0.36), band_h / k)
             return cx, band_t + band_h / 2.0, r
         fw = min(W, H)
+        if self.hud_style == "orb" and self._orb is not None:
+            r_orb = min(self.face_height * 0.47, fw * 0.36, band_h * 0.43)
+            return cx, band_t + band_h / 2.0, max(24.0, r_orb)
         if self.hud_style == "face" and self._avatar is not None:
-            r_head = min(fw * 0.355, band_h / (self._avatar.SPAN + 0.08))
+            r_head = min(self.face_height / self._avatar.SPAN, fw * 0.355, band_h / (self._avatar.SPAN + 0.08))
             head_cy = band_t + (band_h - self._avatar.SPAN * r_head) / 2.0 + r_head
             return cx, head_cy, r_head * 1.05
         if self._reactor is not None:
@@ -536,10 +623,8 @@ class HudCanvas(QWidget):
         At start-up it builds itself from the core outward; with parallax on,
         the inner layers lean toward the cursor more than the outer ones,
         which reads as depth. All flat 2-D, a few hundred primitives."""
-        from gui.look import LOOK
         t = self._mphase * 2.08
         amp = self._amp_disp
-        gk = LOOK.glow
         if self.muted:
             main = acc = qcol(C.MUTED_C)
         elif self.speaking:
@@ -580,18 +665,7 @@ class HudCanvas(QWidget):
                 p.drawText(QRectF(-8, -8, 16, 16), Qt.AlignmentFlag.AlignCenter, ch)
                 p.restore()
 
-        # light behind it
-        b = self._boot(0.0, 0.3)
-        c = at(1.0)
-        glow = QRadialGradient(c[0], c[1], r * 1.1)
-        glow.setColorAt(0.0, with_alpha(acc if self.speaking else main, min(0.4, 0.16 * gk) * b))
-        glow.setColorAt(0.6, with_alpha(main, 0.04 * gk * b))
-        glow.setColorAt(1.0, with_alpha(main, 0.0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(glow))
-        p.drawEllipse(QPointF(c[0], c[1]), r * 1.1, r * 1.1)
-
-        # 1 · bearing scale (drawn round as it builds)
+        # 1 · bearing scale (flat matte: the glow behind it is retired)
         b = self._boot(0.62, 0.5)
         if b > 0:
             c = at(0.0)
@@ -754,7 +828,7 @@ class HudCanvas(QWidget):
         cr = r * 0.13 * breathe * (0.3 + 0.7 * b)
         core = QRadialGradient(c[0], c[1], cr)
         core.setColorAt(0.0, with_alpha(C.WHITE, 0.97))
-        core.setColorAt(0.35, with_alpha(acc, min(1.0, 0.75 * max(0.6, gk))))
+        core.setColorAt(0.35, with_alpha(acc, 0.75))
         core.setColorAt(1.0, with_alpha(acc, 0.0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(core))
@@ -891,7 +965,7 @@ class HudCanvas(QWidget):
         p.drawEllipse(QRectF(cx - inner, cy - inner, inner * 2, inner * 2))
 
         # 9. The name, sized from the string rather than from the radius alone:
-        #    "J.A.R.V.I.S" and a name someone renamed to "MAX" are very
+        #    "VERIDIC 1.0" and a name someone renamed to "MAX" are very
         #    different widths, and a fixed fraction of r spills one of them past
         #    the ring it is supposed to sit inside.
         name = self._assistant_name or ""
@@ -906,95 +980,32 @@ class HudCanvas(QWidget):
             p.drawText(QRectF(cx - r, cy - fsz, r * 2, fsz * 2),
                        Qt.AlignmentFlag.AlignCenter, name)
 
-    def _ground(self, p: QPainter, W: int, H: int) -> bool:
-        """Copy this widget's piece of the window's ground under it, so the
-        centre sits on the same picture as the panels. False if there is no
-        such ground (an older window), and the old backdrop is drawn."""
-        try:
-            from gui.look import HudRoot
-            root = self.window().centralWidget()
-            if not isinstance(root, HudRoot):
-                return False
-            pm = root.picture()
-            off = self.mapTo(root, QPoint(0, 0))
-            d = pm.devicePixelRatio()
-            p.drawPixmap(QRectF(0, 0, W, H), pm, QRectF(off.x() * d, off.y() * d, W * d, H * d))
-            return True
-        except Exception:
-            return False
-
-    def _paint_atmosphere(self, p: QPainter, W: int, H: int) -> None:
-        """What moves behind the core: drifting motes, a slow scan band and
-        pulses running in along the lines from the panels."""
-        from gui.look import LOOK
-        t = self._mphase
-        p.setPen(Qt.PenStyle.NoPen)
-        for (x0, y0, sp, sz, ph, white) in self._motes:
-            y = ((y0 - t * sp * 0.018) % 1.0) * H
-            x = x0 * W + math.sin(t * 0.3 + ph) * 8
-            a = 0.10 + 0.22 * (0.5 + 0.5 * math.sin(t * 1.3 + ph))
-            p.setBrush(QBrush(with_alpha(C.WHITE if white else C.PRI, a)))
-            p.drawEllipse(QPointF(x, y), sz, sz)
-        for i, line in enumerate(self._lines):
-            if len(line) < 2 or LOOK.motion <= 0:
-                continue
-            segs = [(line[k], line[k + 1]) for k in range(len(line) - 1)]
-            lens = [math.hypot(b.x() - a.x(), b.y() - a.y()) for a, b in segs]
-            total = sum(lens) or 1.0
-            f = ((t * 0.32 + i * 0.37) % 1.0)
-            d = f * total
-            for (a, b), ln in zip(segs, lens):
-                if d <= ln:
-                    k = d / max(1e-6, ln)
-                    x, y = a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k
-                    fade = math.sin(f * math.pi)
-                    g = QRadialGradient(x, y, 8)
-                    g.setColorAt(0.0, with_alpha(C.WHITE, 0.9 * fade))
-                    g.setColorAt(0.35, with_alpha(C.PRI, 0.5 * fade))
-                    g.setColorAt(1.0, with_alpha(C.PRI, 0.0))
-                    p.setBrush(QBrush(g))
-                    p.drawEllipse(QPointF(x, y), 8, 8)
-                    break
-                d -= ln
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        if not p.isActive():      # device not ready (e.g. 0-size during layout) — skip cleanly
-            return
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        from gui.look import LOOK
-        W, H, cx, sy, band_t, band_h = self._band()
-        hud = LOOK.hud and self._ground(p, W, H)
-        if not hud:
-            # The backdrop is one cached pixmap, rebuilt only when the size or
-            # the theme changes — so live re-theming still repaints it.
-            key = (W, H, C.PRI, C.BG, C.WHITE)
-            if self._grid_cache is None or self._grid_key != key:
-                self._grid_cache = self._make_grid(W, H)
-                self._grid_key = key
-            p.drawPixmap(0, 0, self._grid_cache)
+    def _draw_centrepiece(self, p: QPainter, style: str, cx: float, cy_band: float,
+                          band_t: float, band_h: float, W: float, fw: float, motion: float) -> None:
+        if self.muted:
+            main = acc = qcol(C.MUTED_C)
         else:
-            self._paint_atmosphere(p, W, H)
-        fw = min(W, H)
-
-        if self.hud_style == "deck":
+            main = qcol(C.PRI)
+            if self.speaking:
+                acc = qcol(C.ACC)
+            elif self.state in ("THINKING", "PROCESSING"):
+                acc = qcol(C.ACC2)
+            elif self.state == "LISTENING":
+                acc = qcol(C.GREEN)
+            else:
+                acc = qcol(C.PRI)
+        if style == "deck":
             gx, gy, r = self.core_geometry()
             self._paint_deck(p, gx, gy, r)
-        elif self._avatar is not None and self.hud_style == "face":
-            r_head = min(fw * 0.355, band_h / (self._avatar.SPAN + 0.08))
+        elif style == "orb" and self._orb is not None:
+            r_orb = max(24.0, min(self.face_height * 0.47, fw * 0.36, band_h * 0.43))
+            self._orb.paint(
+                p, cx, band_t + band_h / 2.0, r_orb, main, acc, qcol(C.BG),
+                hi=qcol(C.AVATAR_HI), sec=qcol(C.AVATAR_SEC), motion=motion,
+            )
+        elif self._avatar is not None and style == "face":
+            r_head = min(self.face_height / self._avatar.SPAN, fw * 0.355, band_h / (self._avatar.SPAN + 0.08))
             head_cy = band_t + (band_h - self._avatar.SPAN * r_head) / 2.0 + r_head
-            if self.muted:
-                main = acc = qcol(C.MUTED_C)
-            else:
-                main = qcol(C.PRI)
-                if self.speaking:
-                    acc = qcol(C.ACC)
-                elif self.state in ("THINKING", "PROCESSING"):
-                    acc = qcol(C.ACC2)
-                elif self.state == "LISTENING":
-                    acc = qcol(C.GREEN)
-                else:
-                    acc = qcol(C.PRI)
             self._avatar.paint(p, cx, head_cy, r_head, main, acc, qcol(C.BG))
         elif self._reactor is not None:
             ext = Reactor3D.TOP + Reactor3D.BOTTOM
@@ -1005,39 +1016,126 @@ class HudCanvas(QWidget):
             r = min(W * 0.46, band_h / 2.0)
             self._paint_core_classic(p, cx, band_t + band_h / 2.0, r, W, band_h)
 
-        # state line
-        if self.muted:
-            txt, col = "MUTED", qcol(C.MUTED_C)
-        elif self.speaking:
-            txt, col = "SPEAKING", qcol(C.AMB if self.hud_style == "deck" else C.ACC)
-        elif self.state in ("THINKING", "PROCESSING"):
-            txt, col = self.state, qcol(C.ACC2)
-        elif self.state == "LISTENING":
-            txt, col = "LISTENING", qcol(C.GREEN)
+    def paintEvent(self, _):
+        t0 = time.perf_counter()
+        p = QPainter(self)
+        if not p.isActive():      # device not ready (e.g. 0-size during layout) — skip cleanly
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        from gui.look import LOOK
+        W, H, cx, sy, band_t, band_h = self._band()
+        # Flat matte ground: grid/hex/stars, glow, motes and connectors retired.
+        p.fillRect(QRectF(0, 0, W, H), qcol(C.BG))
+        hud = LOOK.hud
+        fw = min(W, H)
+        motion = float(LOOK.motion)
+
+        if self._prev_style is not None and self._swap_t < 1.0:
+            p.save()
+            p.setOpacity(max(0.0, 1.0 - self._swap_t))
+            self._draw_centrepiece(p, self._prev_style, cx, sy, band_t, band_h, W, fw, motion)
+            p.restore()
+            p.save()
+            p.setOpacity(min(1.0, self._swap_t))
+            self._draw_centrepiece(p, self.hud_style, cx, sy, band_t, band_h, W, fw, motion)
+            p.restore()
         else:
-            txt, col = str(self.state), qcol(C.PRI)
-        p.setFont(px_font(13, QFont.Weight.DemiBold, spacing=5))
-        tw = p.fontMetrics().horizontalAdvance(txt)
-        p.setPen(QPen(col))
-        p.drawText(QRectF(0, sy, W, 22), Qt.AlignmentFlag.AlignCenter, txt)
+            self._draw_centrepiece(p, self.hud_style, cx, sy, band_t, band_h, W, fw, motion)
+
+        # State colour drives the waveform. The state word itself is now the
+        # clickable StatusPill under the stage, so it is not painted twice.
+        if self.muted:
+            col = qcol(C.MUTED_C)
+        elif self.speaking:
+            col = qcol(C.AMB if self.hud_style == "deck" else C.ACC)
+        elif self.state in ("THINKING", "PROCESSING"):
+            col = qcol(C.ACC2)
+        elif self.state == "LISTENING":
+            col = qcol(C.GREEN)
+        else:
+            col = qcol(C.PRI)
+        # Spoken-words caption below the avatar (suppressed when conversation
+        # transcript is already streaming the same interim text).
+        caption_lines, cap_h, tw = [], 0.0, 0.0
+        if self.show_caption and not self.muted:
+            try:
+                raw_caption = " ".join(str(getattr(self, "_caption_text", "") or "").split())
+                if raw_caption:
+                    p.setFont(px_font(15))
+                    _fm = p.fontMetrics()
+                    caption_lines = self._fit_caption_lines(
+                        raw_caption, max(40.0, min(W - 36.0, 680.0)), _fm)
+                    cap_h = _fm.lineSpacing() * len(caption_lines)
+                    tw = max((_fm.horizontalAdvance(_l) for _l in caption_lines),
+                             default=0.0)
+                    p.setPen(QPen(qcol(C.TEXT)))
+                    for _i, _line in enumerate(caption_lines):
+                        p.drawText(QRectF(18, sy + _i * _fm.lineSpacing(),
+                                          max(1.0, W - 36.0), _fm.lineSpacing()),
+                                   Qt.AlignmentFlag.AlignCenter, _line)
+            except Exception:
+                caption_lines, cap_h = [], 0.0
         amp = self._amp_disp
+        is_listening = (self.state == "LISTENING" and not self.muted)
+        is_thinking = (self.state in ("THINKING", "PROCESSING") and not self.muted)
+        if self.hud_style in ("face", "orb"):
+            if self.muted or (not self.speaking and not is_listening and not is_thinking and amp < 0.025):
+                p.end()
+                self._paint_ms = self._paint_ms * 0.8 + ((time.perf_counter() - t0) * 1000.0) * 0.2
+                return
+            if is_thinking and not self.speaking and amp < 0.025:
+                # Minimal restrained 3-dot pulse under centrepiece while processing.
+                dy = sy + cap_h + (10.0 if caption_lines else 8.0)
+                t_d = self._mphase * 3.8
+                p.setPen(Qt.PenStyle.NoPen)
+                for i in range(3):
+                    pulse = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t_d - i * 0.9))
+                    rad = 2.4 + 0.7 * pulse
+                    p.setBrush(QBrush(with_alpha(C.ACC2, pulse)))
+                    p.drawEllipse(QPointF(cx + (i - 1) * 11.0, dy), rad, rad)
+                p.end()
+                self._paint_ms = self._paint_ms * 0.8 + ((time.perf_counter() - t0) * 1000.0) * 0.2
+                return
+            # Crisp restrained audio waveform for Listening / Speaking (bar-pill style).
+            wy = sy + cap_h + (16.0 if caption_lines else 14.0)
+            wy = min(H - 12.0, wy)
+            bars = 28
+            bar_w = 2.5
+            gap = 3.5
+            span_w = bars * bar_w + (bars - 1) * gap
+            x0 = cx - span_w / 2.0
+            t_w = self._mphase * 5.2
+            base_col = col if (self.speaking or amp > 0.04 or is_listening) else qcol(C.PRI)
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(bars):
+                u = i / max(1, bars - 1)
+                env = math.sin(u * math.pi) ** 1.35
+                wave = 0.55 + 0.45 * math.sin(t_w * (1.2 if self.speaking else 0.75) + i * 0.62)
+                min_h = 3.0
+                if self.speaking:
+                    h_bar = min_h + env * (2.5 + amp * 20.0) * wave
+                else:
+                    h_bar = min_h + env * (2.0 + amp * 16.0) * wave
+                h_bar = min(h_bar, 20.0)
+                alpha = (0.38 + 0.56 * env) if (self.speaking or amp > 0.04) else (0.28 + 0.42 * env)
+                p.setBrush(QBrush(with_alpha(base_col, alpha)))
+                p.drawRoundedRect(QRectF(x0 + i * (bar_w + gap), wy - h_bar / 2.0, bar_w, h_bar),
+                                  bar_w / 2.0, bar_w / 2.0)
+            p.end()
+            self._paint_ms = self._paint_ms * 0.8 + ((time.perf_counter() - t0) * 1000.0) * 0.2
+            return
         if hud:
-            # brackets round the word, and an oscilloscope line under it
-            bx = tw / 2 + 18
-            p.setPen(QPen(with_alpha(col, 0.8), 1.4))
-            for sg in (-1, 1):
-                x = cx + sg * bx
-                p.drawLine(QLineF(x, sy + 2, x, sy + 20))
-                p.drawLine(QLineF(x, sy + 2, x - sg * 6, sy + 2))
-                p.drawLine(QLineF(x, sy + 20, x - sg * 6, sy + 20))
-                lg = QLinearGradient(x + sg * 8, 0, x + sg * 130, 0)
-                lg.setColorAt(0.0, with_alpha(col, 0.6))
-                lg.setColorAt(1.0, with_alpha(col, 0.0))
-                p.setPen(QPen(QBrush(lg), 1))
-                p.drawLine(QLineF(x + sg * 8, sy + 11, x + sg * 130, sy + 11))
-                p.setPen(QPen(with_alpha(col, 0.8), 1.4))
-            wy = sy + 50
-            span = min(W * 0.62, 460.0)
+            # With a caption above it, centre the oscilloscope in the space
+            # left below the caption and scale it to fit that space, so the
+            # waveform band stays inside the widget at minimum size.
+            if caption_lines:
+                _wave_top, _wave_bot = sy + cap_h + 4.0, H - 4.0
+                wy = (_wave_top + _wave_bot) / 2.0
+                _osc_scale = min(1.0, max(0.0, (_wave_bot - _wave_top) / 2.0)
+                                 / max(1.0, 1.5 + amp * 26.0))
+            else:
+                wy, _osc_scale = min(H - 12, sy + 50), 1.0
+            span = min(W * 0.40, 140.0)
             N = 120
             t = self._mphase * 2.08
             path = QPainterPath()
@@ -1050,7 +1148,7 @@ class HudCanvas(QWidget):
                 else:
                     wave = (math.sin(u * 23 + t * 7.0) * 0.55 + math.sin(u * 41 - t * 11.0) * 0.30
                             + math.sin(u * 9 + t * 3.0) * 0.15)
-                    yv = env * (1.5 + amp * 26.0) * wave
+                    yv = env * (1.5 + amp * 26.0) * wave * _osc_scale
                 (path.moveTo if i == 0 else path.lineTo)(QPointF(x, wy - yv))
             base = col if (amp > 0.05 or self.muted) else qcol(C.PRI)
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1062,18 +1160,14 @@ class HudCanvas(QWidget):
             p.drawLine(QLineF(cx - span / 2 - 20, wy, cx - span / 2 - 4, wy))
             p.drawLine(QLineF(cx + span / 2 + 4, wy, cx + span / 2 + 20, wy))
         else:
-            pulse = 0.85 if (self._blink or self.speaking or self.muted) else 0.40
-            rule = min(110.0, W * 0.12)
-            for sgn in (-1, 1):
-                x0 = cx + sgn * (tw / 2 + 14)
-                lg = QLinearGradient(x0, 0, x0 + sgn * rule, 0)
-                lg.setColorAt(0.0, with_alpha(col, pulse))
-                lg.setColorAt(1.0, with_alpha(col, 0.0))
-                p.setPen(QPen(QBrush(lg), 1))
-                p.drawLine(QLineF(x0, sy + 11, x0 + sgn * rule, sy + 11))
-
-            # waveform — the real audio level, mirrored below its baseline
-            wy = sy + 50
+            # waveform — the real audio level, mirrored below its baseline.
+            # With a caption, sit the baseline lower and cap the bars to the
+            # space left below the caption (see the oscilloscope branch).
+            if caption_lines:
+                wy = H - 16.0
+                _hcap = max(6.0, min(24.0, wy - (sy + cap_h + 4.0)))
+            else:
+                wy, _hcap = sy + 50, 24.0
             N = 48
             span = min(W * 0.60, 420.0)
             bw = span / N
@@ -1086,7 +1180,7 @@ class HudCanvas(QWidget):
                     env = (1.0 - abs(i - mid) / mid) ** 0.7
                     shimmer = 0.55 + 0.45 * math.sin(self._tick * 0.18 + i * 0.7)
                     idle = 2.0 + 1.5 * math.sin(self._tick * 0.09 + i * 0.6)
-                    hgt = max(1.5, min(24.0, idle + amp * 22.0 * env * shimmer))
+                    hgt = max(1.5, min(_hcap, idle + amp * 22.0 * env * shimmer))
                     c = (blend(col, 0.35 + 0.65 * env) if amp > 0.05
                          else blend(C.PRI, 0.28 + 0.2 * env))
                 x = wx0 + i * bw
@@ -1095,3 +1189,4 @@ class HudCanvas(QWidget):
                 p.fillRect(QRectF(x, wy + 1.5, w, hgt * 0.45), blend(c, 0.30))
 
         p.end()   # end deterministically so the backing store never flushes an active painter
+        self._paint_ms = self._paint_ms * 0.8 + ((time.perf_counter() - t0) * 1000.0) * 0.2

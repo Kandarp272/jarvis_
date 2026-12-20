@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.approval import normalize_tier as _normalize_approval
+
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _DEFAULT_PARAMS = {"type": "OBJECT", "properties": {}}
 _CTX_KEYS = ("player", "speak", "response", "session_memory")
@@ -61,7 +63,8 @@ _SCHEDULING = ("WHEN_IDLE", "SILENT", "INTERRUPT")
 # other place that cares, because main.py must be able to strip them WITHOUT
 # importing providers: a default install never loads that package, and the
 # measured cost of deciding not to is the release's headline number.
-META_KEYS = ("tier", "brief")
+# "approval" is the core/approval.py risk tier — unrelated to budget "tier".
+META_KEYS = ("tier", "brief", "approval")
 
 
 def strip_meta(decls):
@@ -116,6 +119,9 @@ class ActionRecord:
     #          is in force. Nothing is deleted: Gemini still gets the full text.
     tier: Optional[str] = None
     brief: Optional[str] = None
+    # core/approval.py risk tier ("read"/"reversible"/"irreversible") when the
+    # TOOL dict declared one under "approval"; None = use the default.
+    approval: Optional[str] = None
 
 
 class ActionRegistry:
@@ -139,6 +145,8 @@ class ActionRegistry:
                 decl["tier"] = rec.tier
             if rec.brief:
                 decl["brief"] = rec.brief
+            if rec.approval:
+                decl["approval"] = rec.approval
             out.append(decl)
         return out
 
@@ -149,6 +157,11 @@ class ActionRegistry:
         """How this action's result should re-enter the conversation, if it said."""
         rec = self._actions.get(name)
         return rec.scheduling if rec else None
+
+    def approval(self, name: str) -> Optional[str]:
+        """Declared core/approval.py risk tier for this action, if it said."""
+        rec = self._actions.get(name)
+        return rec.approval if rec else None
 
     def names(self) -> set[str]:
         return set(self._actions.keys())
@@ -211,7 +224,8 @@ def _validate(module, filename: str) -> ActionRecord:
                         behavior=_opt_upper(tool.get("behavior"), _BEHAVIORS),
                         scheduling=_opt_upper(tool.get("scheduling"), _SCHEDULING),
                         tier=_opt_tier(tool.get("tier")),
-                        brief=_opt_text(tool.get("brief")))
+                        brief=_opt_text(tool.get("brief")),
+                        approval=_normalize_approval(tool.get("approval")))
 
 
 def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,

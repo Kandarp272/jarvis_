@@ -14,5 +14,18 @@
   "ui.lock.licence_hint": "Your unlock PIN",
   "ui.lock.unlock": "UNLOCK",
   "ui.lock.wrong": "That is not the unlock PIN.",
-  "ui.lock.wait": "Too many tries. Try again in {seconds} s."
+  "ui.lock.wait": "Too many tries. Try again in {seconds} s.",
+  "attendance.panel.title": "ATTENDANCE",
+  "attendance.panel.active": "● Recognition active — faces are matched locally",
+  "attendance.panel.inactive": "○ Recognition not active",
+  "attendance.log.cancelled": "ATTENDANCE: Cancelled. Nothing was done.",
+  "attendance.log.enrolled": "ATTENDANCE: Enrollment finished for {person}.",
+  "attendance.log.session_started": "ATTENDANCE: Session started.",
+  "attendance.log.camera_unavailable": "Camera unavailable — the session is open but no faces are being read.",
+  "attendance.log.start_failed": "ATTENDANCE: Could not start — {error}",
+  "attendance.log.stopped": "ATTENDANCE: Session stopped.",
+  "attendance.log.exported": "ATTENDANCE: Exported {fmt}.",
+  "attendance.log.present": "ATTENDANCE: {count} present.",
+  "attendance.log.deleted": "ATTENDANCE: Deleted {person}.",
+  "attendance.log.wiped": "ATTENDANCE: Wiped all classroom face data."
 }

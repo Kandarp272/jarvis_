@@ -20,9 +20,9 @@ WHAT IS HELD, AND WHAT IS NOT
     the wake word included), the window (gui/lock_screen covers all of it:
     typing, buttons, settings, the plugin manager), and the things the
     assistant would say to the room by itself (routines wait - an opening
-    briefing is not for whoever happens to sit down).
-    Not held: requests from the phone. They arrive through the owner's own
-    linked account, and somebody away from the computer has no face to show.
+    briefing is not for whoever happens to sit down), and commands from the
+    phone dashboard: main.py refuses queued dashboard commands while locked,
+    because they would walk round the lock.
 
 THE WAY BACK IN
     A camera breaks, a face changes, the light is wrong: the owner must never

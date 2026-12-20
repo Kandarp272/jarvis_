@@ -112,8 +112,7 @@ class JarvisUI:
 
     @muted.setter
     def muted(self, v: bool):
-        if v != self._win._muted:
-            self._win._toggle_mute()
+        self._win._mute_sig.emit(bool(v))
 
     @property
     def current_file(self) -> str | None:
@@ -126,6 +125,14 @@ class JarvisUI:
     @on_text_command.setter
     def on_text_command(self, cb):
         self._win.on_text_command = cb
+
+    @property
+    def on_new_conversation(self):
+        return self._win.on_new_conversation
+
+    @on_new_conversation.setter
+    def on_new_conversation(self, callback):
+        self._win.on_new_conversation = callback
 
     @property
     def on_remote_clicked(self):
@@ -255,20 +262,46 @@ class JarvisUI:
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
 
+    def set_caption(self, text: str) -> None:
+        """Thread-safe: spoken-words caption under the avatar (interim
+        output transcript from main). Empty clears it to the state word."""
+        self._win._caption_sig.emit(str(text or ""))
+
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def refresh_sensors(self):
+        try:
+            from core import sensors
+            self._win._sensors_sig.emit(sensors.active())
+        except Exception:
+            pass
 
     def wait_for_api_key(self):
         while not self._win._ready:
             time.sleep(0.1)
 
-    def show_content(self, title: str, text: str):
-        """Thread-safe: display content in the panel below the HUD."""
+    def show_content(self, title: str, text: str, announce: bool = False):
+        """Thread-safe: display content in the panel below the HUD.
+
+        `announce=True` (unprompted deliveries only: task/routine completion,
+        news pushes) also posts a notice on the notice board."""
         self._win._content_sig.emit(title[:48], text[:4000])
+        if announce:
+            self.show_notice(title, text)
+
+    def show_notice(self, title: str, text: str, kind: str = "info") -> None:
+        """Thread-safe: post a notice on the notice board."""
+        self._win._notice_sig.emit(str(title or "")[:48], str(text or "")[:4000],
+                                   str(kind or "info"))
 
     def show_code_job(self, job: dict) -> None:
         """Thread-safe: draw the coding agent's live progress in the panel."""
         self._win._codejob_sig.emit(dict(job))
+
+    def show_attendance(self, data: dict) -> None:
+        """Thread-safe: update the live classroom attendance pop-up with a snapshot dict."""
+        self._win._attendance_sig.emit(dict(data or {}))
 
     def show_quiz(self, topic: str, questions, grade=None) -> None:
         """Thread-safe: put an interactive quiz on the board.
@@ -371,6 +404,29 @@ class JarvisUI:
     def stop_camera_stream(self) -> None:
         """Thread-safe: stop the live camera feed."""
         self._win.stop_camera_stream()
+
+    def board_command(self, action: str, payload: dict | None = None) -> None:
+        """Thread-safe: control the built-in Smart Blackboard from voice/plugins."""
+        try:
+            self._win._board_action_sig.emit(str(action or "open"), dict(payload or {}))
+        except Exception:
+            pass
+
+    def write_on_board(self, content: str, title: str = "", subject: str = "",
+                       grade: str = "", animate: bool = True,
+                       new_page: bool = False, clear: bool = False,
+                       auto_save: bool = False) -> None:
+        """Thread-safe: open Smart Blackboard and animate Veridic's handwriting live."""
+        self.board_command("write", {
+            "content": str(content or ""),
+            "title": str(title or ""),
+            "subject": str(subject or ""),
+            "grade": str(grade or ""),
+            "animate": bool(animate),
+            "new_page": bool(new_page),
+            "clear": bool(clear),
+            "auto_save": bool(auto_save),
+        })
 
     @property
     def assistant_name(self) -> str:

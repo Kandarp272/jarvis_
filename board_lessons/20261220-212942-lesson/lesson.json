@@ -1,0 +1,56 @@
+{
+  "id": "20261220-212942-lesson",
+  "title": "Lesson 2026-12-20 21:31",
+  "subject": "",
+  "grade": "",
+  "bg_mode": "chalk_green",
+  "created_at": "2026-12-20T21:30:43",
+  "updated_at": "2026-12-20T21:31:43",
+  "page_count": 1,
+  "stroke_count": 1,
+  "shape_count": 0,
+  "summary": "",
+  "extracted_text": "Page 1: Page 1 | QUADRATIC FORMULA\n\nSolves ax^2 + bx + c = 0\n\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\nExample: x^2 - 5x + 6 = 0\na=1, b=-5, c=6\n\nx = [5 +/- sqrt(25 - 24)] / 2\nx = [5 +/- 1] / 2\n\nx = 3 OR x = 2 | QUADRATIC FORMULA\n\nSolves ax^2 + bx + c = 0\n\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\nExample: x^2 - 5x + 6 = 0\na=1, b=-5, c=6\n\nx = [5 +/- sqrt(25 - 24)] / 2\nx = [5 +/- 1] / 2\n\nx = 3 OR x = 2",
+  "folder": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-212942-lesson",
+  "png_paths": [
+    "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-212942-lesson\\page_01.png"
+  ],
+  "pdf_path": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-212942-lesson\\lesson-2026-12-20-21-31.pdf",
+  "pages": [
+    {
+      "title": "Page 1",
+      "strokes": [
+        {
+          "pts": [
+            [
+              1723.2,
+              339.5
+            ]
+          ],
+          "color": "chalk",
+          "width": 4.0,
+          "alpha": 1.0,
+          "brush": "pen"
+        }
+      ],
+      "shapes": [],
+      "texts": [
+        {
+          "x": 96.0,
+          "y": 86.0,
+          "w": 820.0,
+          "size": 28,
+          "color": "chalk",
+          "text": "QUADRATIC FORMULA\n\nSolves ax^2 + bx + c = 0\n\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\nExample: x^2 - 5x + 6 = 0\na=1, b=-5, c=6\n\nx = [5 +/- sqrt(25 - 24)] / 2\nx = [5 +/- 1] / 2\n\nx = 3 OR x = 2",
+          "is_ai": true,
+          "handwritten": true,
+          "font": "Ink Free",
+          "tilt": -0.67
+        }
+      ],
+      "images": [],
+      "ai_text": "QUADRATIC FORMULA\n\nSolves ax^2 + bx + c = 0\n\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\nExample: x^2 - 5x + 6 = 0\na=1, b=-5, c=6\n\nx = [5 +/- sqrt(25 - 24)] / 2\nx = [5 +/- 1] / 2\n\nx = 3 OR x = 2",
+      "bg_image": ""
+    }
+  ]
+}

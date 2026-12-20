@@ -72,7 +72,10 @@ def _nvml_gpu() -> float:
 def _get_gpu_usage() -> float:
     # pynvml — subprocess-free, works everywhere if installed
     try:
-        import pynvml  # type: ignore
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import pynvml  # type: ignore
         pynvml.nvmlInit()
         h = pynvml.nvmlDeviceGetHandleByIndex(0)
         return float(pynvml.nvmlDeviceGetUtilizationRates(h).gpu)

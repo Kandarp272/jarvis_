@@ -61,10 +61,10 @@ class LockScreen(QWidget):
         lay.setContentsMargins(40, 28, 40, 24)
         lay.setSpacing(10)
 
-        self._badge = QLabel("🔒  " + t("ui.lock.locked"))
-        self._badge.setFont(hud_font(9, QFont.Weight.Bold))
+        self._badge = QLabel(t("ui.lock.locked"))
+        self._badge.setFont(hud_font(9, QFont.Weight.DemiBold))
         self._badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._badge.setStyleSheet(f"color: {C.ACC}; background: transparent; letter-spacing: 4px;")
+        self._badge.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(self._badge)
 
         self._title = QLabel()
@@ -109,14 +109,14 @@ class LockScreen(QWidget):
         self._key.setFixedWidth(300)
         self._key.setFont(hud_font(9))
         self._key.setStyleSheet(f"QLineEdit {{ background: {C.DARK}; color: {C.TEXT}; "
-                                f"border: 1px solid {C.BORDER_B}; border-radius: 3px; padding: 6px; }}")
+                                f"border: 1px solid {C.BORDER_B}; border-radius: 10px; padding: 6px; }}")
         self._key.returnPressed.connect(self._try_key)
         self._go = QPushButton(t("ui.lock.unlock"))
         self._go.setCursor(Qt.CursorShape.PointingHandCursor)
         self._go.setFont(hud_font(8, QFont.Weight.Bold))
         self._go.setFixedHeight(30)
         self._go.setStyleSheet(f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
-                               f"border: 1px solid {C.PRI}; border-radius: 3px; padding: 0 14px; }}")
+                               f"border: 1px solid {C.PRI}; border-radius: 10px; padding: 0 14px; }}")
         self._go.clicked.connect(self._try_key)
         row.addStretch(1)
         row.addWidget(self._key)
@@ -253,19 +253,15 @@ class LockScreen(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(0, 5, 9, 250))
+        p.fillRect(self.rect(), QColor(C.BG))
         color = getattr(C, _TONE.get(self._state.get("tone") or "idle", "TEXT"))
         if (self._state.get("tone") or "idle") == "idle":
-            color = C.PRI
+            color = C.BORDER_A
         pen = QPen(QColor(color))
-        pen.setWidthF(2.0)
+        pen.setWidthF(1.5)
         p.setPen(pen)
-        r = QRectF(self.rect()).adjusted(14, 14, -14, -14)
-        n = min(46.0, r.width() / 6, r.height() / 6)
-        for (x, y, dx, dy) in ((r.left(), r.top(), 1, 1), (r.right(), r.top(), -1, 1),
-                               (r.left(), r.bottom(), 1, -1), (r.right(), r.bottom(), -1, -1)):
-            p.drawLine(int(x), int(y), int(x + dx * n), int(y))
-            p.drawLine(int(x), int(y), int(x), int(y + dy * n))
+        r = QRectF(self.rect()).adjusted(16, 16, -16, -16)
+        p.drawRoundedRect(r, 18.0, 18.0)
         p.end()
 
     # ── the way back in ──────────────────────────────────────────────────────

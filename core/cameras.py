@@ -624,3 +624,116 @@ def in_use_by() -> str:
     except Exception:
         found = []
     return found[0] if found else ""
+
+
+# ── single-owner arbitration for classroom attendance and other camera users ──
+
+_claims: dict[str, dict] = {}
+_claims_lock = threading.Lock()
+
+
+def claim(owner: str, source: str = "core", index=None, url: str = "") -> bool:
+    """Claim a camera before opening it.
+
+    A claim is refused when another feature holds the camera (a claim or a
+    core.sensors camera entry), so Face Lock and the classroom engine cannot
+    fight over one device. Plugins that do not use this API are still covered
+    when they register with core.sensors.
+    """
+    owner = str(owner or "").strip()
+    if not owner:
+        return False
+    with _claims_lock:
+        if any(name != owner for name in _claims):
+            return False
+        try:
+            from core import sensors
+            active = [k for k in sensors.active().get("camera", []) if k != owner]
+        except Exception:
+            active = []
+        if active:
+            return False
+        _claims[owner] = {"source": source, "index": index, "url": str(url or "")}
+        return True
+
+
+def release(owner: str) -> bool:
+    with _claims_lock:
+        return _claims.pop(str(owner or ""), None) is not None
+
+
+def other_camera_user(owner: str) -> bool:
+    """True when a feature other than `owner` holds or claims a camera."""
+    owner = str(owner or "")
+    with _claims_lock:
+        if any(name != owner for name in _claims):
+            return True
+    try:
+        from core import sensors
+        return any(k != owner for k in sensors.active().get("camera", []))
+    except Exception:
+        return False
+
+
+def buffersize_prop():
+    import cv2
+    return getattr(cv2, "CAP_PROP_BUFFERSIZE", 38)
+
+
+def open_usb(index: int, width: int = 1920, height: int = 1080, fps: int = 30, fourcc: str = "MJPG"):
+    """Open a USB camera with an explicit size, frame rate and FOURCC, or None.
+
+    Windows uses DirectShow and requests MJPG so 1080p can run at 30 fps over
+    USB 2.0. Linux uses V4L2; macOS uses AVFoundation.
+    """
+    import cv2
+    if sys.platform == "win32":
+        backend = cv2.CAP_DSHOW
+    elif sys.platform.startswith("linux"):
+        backend = getattr(cv2, "CAP_V4L2", cv2.CAP_ANY)
+    else:
+        backend = getattr(cv2, "CAP_AVFOUNDATION", cv2.CAP_ANY)
+    params = [cv2.CAP_PROP_FRAME_WIDTH, int(width), cv2.CAP_PROP_FRAME_HEIGHT, int(height),
+              cv2.CAP_PROP_FPS, int(fps)]
+    try:
+        cap = cv2.VideoCapture(int(index), backend, params)
+    except Exception:
+        cap = cv2.VideoCapture(int(index), backend)
+    if not cap.isOpened():
+        cap.release()
+        return None
+    if fourcc and sys.platform == "win32":
+        try:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*str(fourcc)[:4]))
+        except Exception:
+            pass
+    try:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+    return cap
+
+
+def open_rtsp(url: str):
+    """Open an RTSP stream with FFmpeg, a one-frame buffer and low-latency flags."""
+    import cv2
+    url = str(url or "").strip()
+    if not url.lower().startswith(("rtsp://", "rtsps://")):
+        return None
+    params = []
+    for name in ("CAP_PROP_BUFFERSIZE", "CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC"):
+        prop = getattr(cv2, name, None)
+        if prop is not None:
+            params += [prop, 1 if name == "CAP_PROP_BUFFERSIZE" else 8000]
+    try:
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, params)
+    except Exception:
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+    if not cap.isOpened():
+        cap.release()
+        return None
+    try:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+    return cap

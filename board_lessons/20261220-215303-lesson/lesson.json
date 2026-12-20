@@ -1,0 +1,43 @@
+{
+  "id": "20261220-215303-lesson",
+  "title": "QUADRATIC EQUATIONS (NCERT CH 4)",
+  "subject": "",
+  "grade": "",
+  "bg_mode": "chalk_green",
+  "created_at": "2026-12-20T21:53:37",
+  "updated_at": "2026-12-20T21:53:37",
+  "page_count": 1,
+  "stroke_count": 0,
+  "shape_count": 0,
+  "summary": "",
+  "extracted_text": "Page 1: Page 1 | QUADRATIC EQUATIONS (NCERT CH 4)\n### Sridharacharya Formula (Quadratic Formula)\n\nThe quadratic equation is given as:\nax^2 + b^x + c = 0\n\nThe Sridharacharya formula provides the solution (roots) for x:\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\n**Examples:**\n1. Solve: x^2 - 5x + 6 = 0\n   a=1, b=-5, c=6\n   x = [5 +/- sqrt((-5)^2 - 4*1*6)] / (2*1)\n   x = [5 +/- sqrt(25 - 24)] / 2\n   x = [5 +/- 1] / 2\n   x = 6/2 = 3 OR x = 4/2 = 2\n\n2. Solve: x^2 - 4x + 4 = 0\n   a=1, b=-4, c=4\n   x = [4 +/- sqrt((-4)^2 - 4*1*4)] / (2*1)\n   x = [4 +/- sqrt(16 - 16)] / 2\n   x = [4 +/- 0] / 2 = 2\n\n**Common Mistake:**\nMixing up the sign of 'b' or missing the discriminant (b^2 - 4ac). | QUADRATIC EQUATIONS (NCERT CH 4)\n### Sridharacharya Formula (Quadratic Formula)\n\nThe quadratic equation is given as:\nax^2 + b^x + c = 0\n\nThe Sridharacharya formula provides the solution (roots) for x:\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\n**Examples:**\n1. Solve: x^2 - 5x + 6 = 0\n   a=1, b=-5, c=6\n   x = [5 +/- sqrt((-5)^2 - 4*1*6)] / (2*1)\n   x = [5 +/- sqrt(25 - 24)] / 2\n   x = [5 +/- 1] / 2\n   x = 6/2 = 3 OR x = 4/2 = 2\n\n2. Solve: x^2 - 4x + 4 = 0\n   a=1, b=-4, c=4\n   x = [4 +/- sqrt((-4)^2 - 4*1*4)] / (2*1)\n   x = [4 +/- sqrt(16 - 16)] / 2\n   x = [4 +/- 0] / 2 = 2\n\n**Common Mistake:**\nMixing up the sign of 'b' or missing the discriminant (b^2 - 4ac).",
+  "folder": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-215303-lesson",
+  "png_paths": [
+    "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-215303-lesson\\page_01.png"
+  ],
+  "pdf_path": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-215303-lesson\\quadratic-equations-ncert-ch-4.pdf",
+  "pages": [
+    {
+      "title": "Page 1",
+      "strokes": [],
+      "shapes": [],
+      "texts": [
+        {
+          "x": 96.0,
+          "y": 86.0,
+          "w": 820.0,
+          "size": 28,
+          "color": "chalk",
+          "text": "QUADRATIC EQUATIONS (NCERT CH 4)\n### Sridharacharya Formula (Quadratic Formula)\n\nThe quadratic equation is given as:\nax^2 + b^x + c = 0\n\nThe Sridharacharya formula provides the solution (roots) for x:\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\n**Examples:**\n1. Solve: x^2 - 5x + 6 = 0\n   a=1, b=-5, c=6\n   x = [5 +/- sqrt((-5)^2 - 4*1*6)] / (2*1)\n   x = [5 +/- sqrt(25 - 24)] / 2\n   x = [5 +/- 1] / 2\n   x = 6/2 = 3 OR x = 4/2 = 2\n\n2. Solve: x^2 - 4x + 4 = 0\n   a=1, b=-4, c=4\n   x = [4 +/- sqrt((-4)^2 - 4*1*4)] / (2*1)\n   x = [4 +/- sqrt(16 - 16)] / 2\n   x = [4 +/- 0] / 2 = 2\n\n**Common Mistake:**\nMixing up the sign of 'b' or missing the discriminant (b^2 - 4ac).",
+          "is_ai": true,
+          "handwritten": true,
+          "font": "Ink Free",
+          "tilt": -0.71
+        }
+      ],
+      "images": [],
+      "ai_text": "QUADRATIC EQUATIONS (NCERT CH 4)\n### Sridharacharya Formula (Quadratic Formula)\n\nThe quadratic equation is given as:\nax^2 + b^x + c = 0\n\nThe Sridharacharya formula provides the solution (roots) for x:\nx = [-b +/- sqrt(b^2 - 4ac)] / 2a\n\n**Examples:**\n1. Solve: x^2 - 5x + 6 = 0\n   a=1, b=-5, c=6\n   x = [5 +/- sqrt((-5)^2 - 4*1*6)] / (2*1)\n   x = [5 +/- sqrt(25 - 24)] / 2\n   x = [5 +/- 1] / 2\n   x = 6/2 = 3 OR x = 4/2 = 2\n\n2. Solve: x^2 - 4x + 4 = 0\n   a=1, b=-4, c=4\n   x = [4 +/- sqrt((-4)^2 - 4*1*4)] / (2*1)\n   x = [4 +/- sqrt(16 - 16)] / 2\n   x = [4 +/- 0] / 2 = 2\n\n**Common Mistake:**\nMixing up the sign of 'b' or missing the discriminant (b^2 - 4ac).",
+      "bg_image": ""
+    }
+  ]
+}

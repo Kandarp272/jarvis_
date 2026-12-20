@@ -1,0 +1,4 @@
+# Evidence artifacts are hash-addressed by design-evidence.json. Keep their
+# exact LF bytes so the SHA-256 checks survive a checkout on Windows.
+design-evidence/*.json -text
+design-evidence.json -text

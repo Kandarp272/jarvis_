@@ -1,0 +1,62 @@
+# Classroom attendance engine configuration.
+# All paths are relative to the repository root unless absolute.
+camera:
+  source: core          # core | usb | rtsp
+  index: 0              # classroom USB camera index (0 is also the default webcam)
+  rtsp_url: ""
+  width: 1920
+  height: 1080
+  fps: 30
+  fourcc: MJPG
+  separate_from_webcam: true
+
+models:
+  detector: yunet       # yunet | scrfd
+  recognizer: sface     # sface | arcface
+  yunet: models/face/face_detection_yunet_2023mar.onnx
+  sface: models/face/face_recognition_sface_2021dec_int8.onnx
+  scrfd: models/face/scrfd_500m_bnkps_shape640x640.onnx
+  arcface: models/face/w600k_mbf.onnx
+  providers: [TensorrtExecutionProvider, CUDAExecutionProvider, DmlExecutionProvider, OpenVINOExecutionProvider, CPUExecutionProvider]
+
+pipeline:
+  detect_score: 0.6
+  tile_score: 0.45
+  tile_grid: [2, 2]
+  tile_overlap: 0.2
+  tile_every: 2            # run one rotating tile every N frames; 0 disables tiling
+  min_face_px: 48          # below this: "too far - unverified"; calibrate with python -m classroom_attendance.cli eval
+  min_blur: 25.0
+  max_pose_deg: 35.0
+  best_crops: 3
+  reverify_seconds: 8.0
+  vote_k: 4
+  vote_m: 6
+  match_threshold: 0.50
+  match_margin: 0.08
+  quality_mode: balanced   # fast | balanced | accurate
+  max_tracks: 80
+  liveness: false
+  liveness_model: ""
+  liveness_threshold: 0.5
+
+enrollment:
+  min_images: 5
+  max_images: 10
+  consent_required: true
+  duplicate_threshold: 0.50
+
+attendance:
+  session_minutes: 60
+  late_after_minutes: 5
+  confirmations: 3
+  present_window_minutes: 10
+  retention_days: 365
+
+storage:
+  data_dir: memory/attendance
+  encrypt_at_rest: true
+  persist_enrolled_frames: false
+
+ui:
+  show_recognition_indicator: true

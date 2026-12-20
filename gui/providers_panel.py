@@ -144,45 +144,40 @@ class ProvidersOverlay(_HudOverlay):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             ProvidersOverlay {{
-                background: rgba(0, 6, 10, 249);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 8px;
+                background: {C.PANEL2};
+                border: 1px solid {C.BORDER_A};
+                border-radius: 18px;
             }}
         """)
         self.setFixedWidth(self._OW)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(22, 18, 22, 18)
-        outer.setSpacing(10)
+        outer.setContentsMargins(24, 20, 24, 20)
+        outer.setSpacing(12)
 
-        title = QLabel("🔌  ENGINE  &  PROVIDERS")
-        title.setFont(hud_font(13, QFont.Weight.Bold))
-        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        title = QLabel("Engine & providers")
+        title.setFont(hud_font(15, QFont.Weight.DemiBold))
+        title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         outer.addWidget(title)
 
         sub = QLabel("Choose what powers the conversation. "
-                     "Gemini is the default and needs nothing set up here.")
+                     "Gemini Live is the default and needs nothing configured here.")
         sub.setWordWrap(True)
-        sub.setFont(hud_font(8))
-        sub.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        sub.setFont(hud_font(9))
+        sub.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         outer.addWidget(sub)
 
-        # ── Mode: two cards, not a dropdown ─────────────────────────────────
-        # A dropdown hides the option you did not choose. This is the one
-        # decision on the panel that changes everything below it, and both
-        # answers deserve to be readable at the same time.
         self._mode = get_provider_mode()
         cards = QHBoxLayout(); cards.setSpacing(10)
         self._card_gemini = self._mode_card(
-            "☁  GEMINI LIVE",
-            "One connection carries your voice, its voice, the transcript and "
-            "the tools together. The fastest option — about half a second to "
-            "the first word.",
+            "Gemini Live",
+            "One connection carries your voice, speech output, transcript and "
+            "tools together. Fastest response time.",
             "gemini")
         self._card_local = self._mode_card(
-            "🖥  MY OWN SETUP",
-            "Your choice of hearing, thinking and speaking. Can run entirely on "
-            "this computer, with nothing leaving it. Slower: 1.5 to 4 seconds.",
+            "Custom pipeline",
+            "Choose your own speech-to-text, LLM and voice providers. "
+            "Supports local-only setups.",
             "pipeline")
         cards.addWidget(self._card_gemini)
         cards.addWidget(self._card_local)
@@ -231,26 +226,26 @@ class ProvidersOverlay(_HudOverlay):
         outer.addWidget(self._footer)
 
         row = QHBoxLayout(); row.setSpacing(8)
-        apply_btn = QPushButton("▸  SAVE  &&  APPLY")     # && — a lone & is a Qt shortcut marker
-        apply_btn.setFixedHeight(34)
-        apply_btn.setFont(hud_font(9, QFont.Weight.Bold))
+        apply_btn = QPushButton("Save && apply")
+        apply_btn.setFixedHeight(36)
+        apply_btn.setFont(hud_font(10, QFont.Weight.DemiBold))
         apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         apply_btn.setStyleSheet(f"""
-            QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 4px; }}
-            QPushButton:hover {{ background: {C.BORDER}; border-color: {C.PRI}; }}
+            QPushButton {{ background: {C.PRI}; color: {C.BG};
+                border: none; border-radius: 8px; }}
+            QPushButton:hover {{ background: {C.ACC}; }}
         """)
         apply_btn.clicked.connect(self._apply)
         row.addWidget(apply_btn, 2)
 
-        close = QPushButton("CLOSE")
-        close.setFixedHeight(34)
-        close.setFont(hud_font(9))
+        close = QPushButton("Close")
+        close.setFixedHeight(36)
+        close.setFont(hud_font(10))
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 4px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+                border: 1px solid {C.BORDER}; border-radius: 8px; }}
+            QPushButton:hover {{ color: {C.TEXT}; background: {C.HOVER}; border-color: {C.BORDER_A}; }}
         """)
         close.clicked.connect(self.hide)
         row.addWidget(close, 1)
@@ -275,13 +270,13 @@ class ProvidersOverlay(_HudOverlay):
             card.setChecked(on)
             card.setStyleSheet(f"""
                 QPushButton {{
-                    text-align: left; padding: 10px 12px;
-                    background: {C.PRI_GHO if on else 'transparent'};
-                    color: {C.TEXT if on else C.TEXT_DIM};
-                    border: 1px solid {C.PRI_DIM if on else C.BORDER};
-                    border-radius: 5px;
+                    text-align: left; padding: 12px 14px;
+                    background: {C.SELECTED if on else C.PANEL};
+                    color: {C.TEXT if on else C.TEXT_MED};
+                    border: 1px solid {C.PRI if on else C.BORDER};
+                    border-radius: 12px;
                 }}
-                QPushButton:hover {{ border-color: {C.BORDER_B}; }}
+                QPushButton:hover {{ background: {C.HOVER}; border-color: {C.BORDER_A}; }}
             """)
 
     def _on_live_ready(self) -> None:

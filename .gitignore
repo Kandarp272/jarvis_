@@ -5,12 +5,22 @@
 # never be.
 
 # ── Secrets. Committing any of these publishes them. ──────────────────────────
-config/api_keys.json          # your Gemini API key, plus per-plugin credentials
-config/certs/                 # the dashboard's TLS private key and certificate
-config/whatsapp_web/          # a LINKED WhatsApp session — committing it hands
-                              # somebody your WhatsApp account, not just a key
-**/token*.json                # Google OAuth tokens (Gmail / Calendar plugins)
-**/client_secret*.json        # Google OAuth client secrets
+# NOTE: git has no inline comments — a "#" on a pattern line becomes part of
+# the pattern and matches nothing. Keep every comment on its own line.
+# Your Gemini API key, plus per-plugin credentials
+config/api_keys.json
+config/api_keys.json.tmp
+# Corrupt-config backups config_manager preserves (full copy of every key)
+config/api_keys.json.broken-*
+# The dashboard's TLS private key and certificate
+config/certs/
+# A LINKED WhatsApp session — committing it hands somebody your WhatsApp
+# account, not just a key
+config/whatsapp_web/
+# Google OAuth tokens (Gmail / Calendar plugins)
+**/token*.json
+# Google OAuth client secrets
+**/client_secret*.json
 *credentials*.json
 .env
 .env.*
@@ -18,6 +28,10 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
 memory/*.db
+memory/routines.json
+memory/routines.json.tmp
+memory/tasks/
+memory/screen_tasks/
 
 # ── Python build noise ────────────────────────────────────────────────────────
 __pycache__/
@@ -46,5 +60,18 @@ desktop.ini
 # ── Runtime output ────────────────────────────────────────────────────────────
 *.log
 logs/
+runs/
 downloads/
 screenshots/
+reports/
+uploads/
+# Generated voice models (created by the app, not source)
+providers/voices/
+# Executor scratch space (ledgers, briefs, review packages)
+.superpowers/
+
+# ── Classroom attendance data ────────────────────────────────────────────────
+# Encrypted face templates, consent records, sessions and exports
+memory/attendance/
+# Saved Smart Blackboard lessons (board drawings, PDFs, summaries)
+memory/board_lessons/

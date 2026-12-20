@@ -80,12 +80,14 @@ from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
+from core                      import approval as approval_gate
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
 from core.viseme               import VisemeStream
 from core.wake_word            import (
     WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
+    get_phrase as get_wake_phrase,
 )
 
 # How long the assistant stays awake with no user speech before it auto-sleeps
@@ -341,14 +343,20 @@ def _gemini_usable() -> bool:
 
 
 def _load_system_prompt() -> str:
-    try:
-        return PROMPT_PATH.read_text(encoding="utf-8")
-    except Exception:
-        return (
-            "You are JARVIS, Tony Stark's AI assistant. "
-            "Be concise, direct, and always use the provided tools to complete tasks. "
-            "Never simulate or guess results — always call the appropriate tool."
-        )
+    for candidate in (
+        PROMPT_PATH,
+        Path(getattr(sys, "_MEIPASS", "")) / "core" / "prompt.txt" if getattr(sys, "_MEIPASS", None) else PROMPT_PATH,
+    ):
+        try:
+            if candidate.is_file():
+                return candidate.read_text(encoding="utf-8")
+        except Exception:
+            pass
+    return (
+        "You are Veridic 1.0, a precise desktop AI assistant. "
+        "Be concise, direct, and always use the provided tools to complete tasks. "
+        "Never simulate or guess results — always call the appropriate tool."
+    )
 
 _CTRL_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
 
@@ -424,7 +432,7 @@ TOOL_DECLARATIONS = [
         "name": "manage_monitor",
         "description": (
             "Add, remove, or list background monitoring topics. "
-            "JARVIS checks these topics once a day and alerts the user when there is a new development. "
+            "Veridic 1.0 checks these topics once a day and alerts the user when there is a new development. "
             "Use 'add' when the user says 'monitor X', 'track X', 'follow X'. "
             "Use 'remove' when the user says 'stop monitoring X'. "
             "Use 'list' when the user asks what is being monitored. "
@@ -487,7 +495,7 @@ TOOL_DECLARATIONS = [
                     )
                 },
                 "key":   {"type": "STRING", "description": "Short snake_case key (e.g. name, favorite_food, sister_name)"},
-                "value": {"type": "STRING", "description": "Concise value in English (e.g. Fatih, pizza, older sister)"},
+                "value": {"type": "STRING", "description": "Concise value in English (e.g. Kandarp, pizza, older sister)"},
             },
             "required": ["category", "key", "value"]
         }
@@ -590,7 +598,7 @@ class JarvisLive:
         # reconnect: a dropped connection is not news about Wayland.
         self._platform_notes_shown = False
         self.ui             = ui
-        self._asst_name     = "JARVI    S"   # updated each session from config
+        self._asst_name     = "Veridic 1.0"   # updated each session from config
         self.session              = None
         self.audio_in_queue       = None
         self.out_queue            = None
@@ -617,6 +625,9 @@ class JarvisLive:
         # None means nothing is outstanding. Armed by the send sites, cleared by
         # the first frame of ANY response, watched by _watch_stall().
         self._rx_deadline          = None
+        # True while a tool handler is running. The stall watchdog must not
+        # rebuild the session just because a slow local tool is still working.
+        self._tool_busy           = False
         # Transcript-driven mouth shapes for the avatar. Fed from the receive
         # loop as words arrive, drained by the playback loop against the audio.
         self._visemes              = VisemeStream()
@@ -641,6 +652,7 @@ class JarvisLive:
         self._play_cursor          = 0.0
         self.ui.on_push_to_talk   = self.set_push_to_talk
         self.ui.ptt_hold          = self._on_ptt
+        self.ui.on_new_conversation = self._new_conversation
         self.ui.on_text_command   = self._on_text_command
         self.ui.on_remote_clicked = self._make_remote_key
         self.ui.on_interrupt      = self.interrupt
@@ -675,7 +687,7 @@ class JarvisLive:
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
 
-        _base_dir = Path(__file__).resolve().parent
+        _base_dir = BASE_DIR if (BASE_DIR / "actions").is_dir() else Path(__file__).resolve().parent
         _inline_names = {t["name"] for t in TOOL_DECLARATIONS}
 
         # File-backed tools: every actions/*.py with a TOOL dict, discovered the
@@ -766,7 +778,7 @@ class JarvisLive:
             try:
                 self.set_push_to_talk(True)
             except Exception as e:
-                print(f"[JARVIS] ⚠ Push-to-talk unavailable: {e}")
+                print(f"[VERIDIC] ⚠ Push-to-talk unavailable: {e}")
         # UI control surface for the Wake Word settings section.
         self.ui.wake_is_ready    = wake_is_ready          # () -> bool
         self.ui.wake_get_state   = self._wake_state       # () -> dict
@@ -795,7 +807,7 @@ class JarvisLive:
         return True
 
     def _on_wake_detected(self) -> None:
-        """Called from the detector thread when 'Hey Jarvis' is heard."""
+        """Called from the detector thread when the wake phrase is heard."""
         self.wake(reason="wake word")
 
     def wake(self, reason: str = "wake word") -> None:
@@ -816,7 +828,7 @@ class JarvisLive:
             detector.reset()        # nothing heard before sleeping may wake it again
         self.set_speaking(False)
         self.ui.set_state("SLEEPING")
-        self.ui.write_log(f"SYS: Sleeping — {reason}. Say 'Hey Jarvis' to wake me.")
+        self.ui.write_log(f"SYS: Sleeping — {reason}. Say '{get_wake_phrase().title()}' to wake me.")
 
     async def _run_sleep_watch(self) -> None:
         """Auto-sleep after the configured silence window (wake-word mode only)."""
@@ -911,6 +923,18 @@ class JarvisLive:
         # tool that RAN by the screen agent, which only recognises status lines.
         from core import outcome
         parameters = parameters or {}
+        # Same Phase 1 shadow evaluation as _execute_tool, with the real
+        # origin: a plugin invoking a tool is plugin-originated work, and
+        # Phase 2 enforcement must not inherit this blind spot. Log-only,
+        # and never allowed to break dispatch.
+        try:
+            _decision = approval_gate.evaluate(
+                name, declared=self._declared_approval(name), origin="plugin")
+            if _decision.action == "confirm":
+                print(f"[Approval] {name}: {_decision.tier} tier would "
+                      f"require confirmation ({_decision.reason})")
+        except Exception:
+            pass
         try:
             if self._action_registry.has(name):
                 return self._action_registry.run(name, parameters,
@@ -942,7 +966,7 @@ class JarvisLive:
         try:
             await asyncio.wait_for(self._save_session_summary(), timeout=12)
         except Exception as e:
-            print(f"[JARVIS] session summary not saved on exit: {e!r}")
+            print(f"[VERIDIC] session summary not saved on exit: {e!r}")
 
     def _stop_engines(self) -> None:
         """Routines stop firing; a running background task stops after the round
@@ -968,7 +992,7 @@ class JarvisLive:
             try:
                 asyncio.run_coroutine_threadsafe(self._wrap_up(), loop).result(timeout)
             except Exception as e:
-                print(f"[JARVIS] wrap-up cut short: {e!r}")
+                print(f"[VERIDIC] wrap-up cut short: {e!r}")
         self._stop_engines()
 
     # ── Routines (core/routines) ─────────────────────────────────────────────────
@@ -1041,7 +1065,7 @@ class JarvisLive:
                 turns={"role": "user", "parts": [{"text": prompt}]},
                 turn_complete=True,
             )
-            print("[JARVIS] Proactive check-in.")
+            print("[VERIDIC] Proactive check-in.")
         except Exception as e:
             print(f"[Proactive] ⚠️ {e}")
 
@@ -1066,7 +1090,7 @@ class JarvisLive:
                     turns={"role": "user", "parts": [{"text": msg}]},
                     turn_complete=True,
                 )
-                print("[JARVIS] Monitor alert sent.")
+                print("[VERIDIC] Monitor alert sent.")
                 await asyncio.sleep(6)   # gap between consecutive alerts
         except Exception as e:
             print(f"[Monitor] ⚠️ Background check error: {e}")
@@ -1124,11 +1148,13 @@ class JarvisLive:
         """
         while True:
             await asyncio.sleep(2)
+            if getattr(self, "_tool_busy", False):
+                continue
             deadline = self._rx_deadline
             if deadline is None or time.monotonic() < deadline:
                 continue
             self._clear_stall()
-            print(f"[JARVIS] ⚠️  No response for {_STALL_LIMIT:.0f}s — "
+            print(f"[VERIDIC] ⚠️  No response for {_STALL_LIMIT:.0f}s — "
                   f"the live session is not answering. Rebuilding it.")
             self.ui.write_log("SYS: The model stopped answering — reconnecting.")
             self.request_reconnect(keep_context=True, reason="no response")
@@ -1148,6 +1174,13 @@ class JarvisLive:
         self._reconnect_reason = reason
         if loop and ev is not None:
             loop.call_soon_threadsafe(ev.set)
+
+    def _new_conversation(self):
+        if not self._loop or not self.session or self._reconnect_event is None:
+            return False
+        self._loop.call_soon_threadsafe(self.interrupt)
+        self.request_reconnect(keep_context=False, reason="new conversation")
+        return True
 
     def _on_voice_change(self):
         """Voice picker applied.
@@ -1187,7 +1220,7 @@ class JarvisLive:
                                    or getattr(ex, "_broken", False))
         if ex is None or dead or getattr(loop, "_executor_shutdown_called", False):
             if dead:
-                print("[JARVIS] ⚠️  Thread pool was shut down — replacing it")
+                print("[VERIDIC] ⚠️  Thread pool was shut down — replacing it")
                 self.ui.write_log("SYS: Recovered from a stopped worker pool.")
             # Without this flag reset, asyncio refuses the new pool as well.
             if getattr(loop, "_executor_shutdown_called", False):
@@ -1241,7 +1274,7 @@ class JarvisLive:
         # asleep either (the sleep gate is not just for the mic). Wake first with
         # "Hey Jarvis" or the WAKE NOW button.
         if self._wake_enabled and not self._awake:
-            self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
+            self.ui.write_log(f"SYS: I'm asleep — say '{get_wake_phrase().title()}' or tap WAKE NOW first.")
             return
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
@@ -1271,10 +1304,13 @@ class JarvisLive:
             # still needs it to recognise our own voice. It is dropped when the
             # tail expires. What the guard learned about the room always stays.
             self._out_level = 0.0
-        if value:
-            self.ui.set_state("SPEAKING")
-        elif not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        try:
+            if value:
+                self.ui.set_state("SPEAKING")
+            elif not self.ui.muted:
+                self.ui.set_state("LISTENING")
+        except RuntimeError:
+            pass  # MainWindow already destroyed during shutdown
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -1322,7 +1358,7 @@ class JarvisLive:
                 asyncio.run_coroutine_threadsafe(
                     self._engine.flush_microphone(SEND_SAMPLE_RATE), self._loop)
             except Exception as e:
-                print(f"[JARVIS] PTT flush failed: {e}")
+                print(f"[VERIDIC] PTT flush failed: {e}")
         try:
             if held:
                 state = "LISTENING"
@@ -1342,6 +1378,14 @@ class JarvisLive:
         except Exception:
             pass
 
+    def _set_caption(self, text: str) -> None:
+        """Hand interim spoken words to the HUD caption. Never raises — the
+        caption is decoration and must not disturb the audio path."""
+        try:
+            self.ui.set_caption(text)
+        except Exception:
+            pass
+
     def interrupt(self) -> None:
         """Stop JARVIS mid-speech: drain queued audio and open mic immediately."""
         self._interrupted = True
@@ -1355,8 +1399,9 @@ class JarvisLive:
                 except Exception:
                     break
             if drained:
-                print(f"[JARVIS] ✋ Interrupted — {drained} audio chunks discarded")
+                print(f"[VERIDIC] ✋ Interrupted — {drained} audio chunks discarded")
         self.set_speaking(False)
+        self._set_caption("")
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
         self._play_cursor = 0.0     # next batch starts a fresh timeline
@@ -1394,10 +1439,10 @@ class JarvisLive:
         # Load customization from config
         try:
             _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
-            self._asst_name = (_cfg.get("assistant_name") or "JARVIS").strip()
+            self._asst_name = (_cfg.get("assistant_name") or "Veridic 1.0").strip()
             _user_name = (_cfg.get("user_name") or "").strip()
         except Exception:
-            self._asst_name = "JARVIS"
+            self._asst_name = "Veridic 1.0"
             _user_name = ""
 
         memory     = load_memory()
@@ -1462,7 +1507,7 @@ class JarvisLive:
                 _all_decls = [d for d in _all_decls
                               if (d.get("name") if isinstance(d, dict)
                                   else getattr(d, "name", "")) not in _blocked]
-                print(f"[JARVIS] {len(_blocked)} tool(s) withheld — "
+                print(f"[VERIDIC] {len(_blocked)} tool(s) withheld — "
                       f"this engine cannot serve them")
 
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
@@ -1480,6 +1525,13 @@ class JarvisLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        try:
+            from core.board_store import format_board_context_for_prompt
+            board_ctx = format_board_context_for_prompt()
+            if board_ctx:
+                parts.append(board_ctx)
+        except Exception:
+            pass
         parts.append(sys_prompt)
 
         cfg = dict(
@@ -1586,13 +1638,41 @@ class JarvisLive:
 
         return out
 
+    def _declared_approval(self, name: str):
+        """Declared approval tier for a tool, if its action/plugin said one."""
+        for registry in (getattr(self, "_action_registry", None),
+                         getattr(self, "_plugin_registry", None)):
+            getter = getattr(registry, "approval", None)
+            if callable(getter):
+                try:
+                    declared = getter(name)
+                except Exception:
+                    declared = None
+                if declared:
+                    return declared
+        return None
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
 
-        print(f"[JARVIS] 🔧 {name}  {args}")
+        print(f"[VERIDIC] 🔧 {name}  {args}")
         _t_tool = time.monotonic()
         self.ui.set_state("THINKING")
+
+        # Approval tiers (core/approval.py) are shadow-evaluated in Phase 1:
+        # classify every call and log what WOULD need confirmation, but
+        # change no dispatch behaviour yet. The per-action core.confirm
+        # gates remain authoritative; generic enforcement lands per-action.
+        # Approval must never break dispatch, so failures are swallowed.
+        try:
+            _decision = approval_gate.evaluate(
+                name, declared=self._declared_approval(name))
+            if _decision.action == "confirm":
+                print(f"[Approval] {name}: {_decision.tier} tier would "
+                      f"require confirmation ({_decision.reason})")
+        except Exception:
+            pass
 
 
         if name == "save_memory":
@@ -1774,7 +1854,7 @@ class JarvisLive:
         # How long the tool itself took. A long silence after a tool call is
         # either this number or the model's own time before and after it — and
         # without it the two look identical from the outside.
-        print(f"[JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
+        print(f"[VERIDIC] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
               f"→ {str(result)[:80]}")
 
         # A tool that declared itself NON_BLOCKING also says when its answer may
@@ -1808,7 +1888,7 @@ class JarvisLive:
             )
 
     async def _listen_audio(self):
-        print("[JARVIS] 🎤 Mic started")
+        print("[VERIDIC] 🎤 Mic started")
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
@@ -1907,7 +1987,7 @@ class JarvisLive:
             _mic_name = get_input_device()
             _mic_dev  = audio_devices.resolve(_mic_name, "input")
             if _mic_dev is not None:
-                print(f"[JARVIS] 🎤 Input device: {_mic_name}")
+                print(f"[VERIDIC] 🎤 Input device: {_mic_name}")
             try:
                 _mic_stream = _open_mic(_mic_dev)
             except Exception as _e:
@@ -1917,18 +1997,18 @@ class JarvisLive:
                 # mean the assistant cannot hear at all.
                 if _mic_dev is None:
                     raise
-                print(f"[JARVIS] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
+                print(f"[VERIDIC] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
                 self.ui.write_log(
                     f"SYS: Microphone '{_mic_name}' unavailable — using system default."
                 )
                 _mic_stream = _open_mic(None)
 
             with _mic_stream:
-                print("[JARVIS] 🎤 Mic stream open")
+                print("[VERIDIC] 🎤 Mic stream open")
                 while True:
                     await asyncio.sleep(0.1)
         except Exception as e:
-            print(f"[JARVIS] ❌ Mic: {e}")
+            print(f"[VERIDIC] ❌ Mic: {e}")
             raise
 
     async def _flush_pending_vision(self) -> bool:
@@ -1975,7 +2055,7 @@ class JarvisLive:
         return True
 
     async def _receive_audio(self):
-        print("[JARVIS] 👂 Recv started")
+        print("[VERIDIC] 👂 Recv started")
         out_buf, in_buf = [], []
 
         try:
@@ -1997,7 +2077,7 @@ class JarvisLive:
                     if _sru is not None:
                         if getattr(_sru, "resumable", False) and getattr(_sru, "new_handle", None):
                             if self._resume_handle is None:
-                                print("[JARVIS] 🔗 Session resumption armed")
+                                print("[VERIDIC] 🔗 Session resumption armed")
                             self._resume_handle = _sru.new_handle
 
                     if response.data:
@@ -2032,6 +2112,8 @@ class JarvisLive:
                                 # alone cannot show. Pure string work — it adds
                                 # nothing measurable to the response path.
                                 self._visemes.feed_text(txt)
+                                # Spoken-words caption under the avatar.
+                                self._set_caption(" ".join(out_buf))
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
@@ -2040,6 +2122,7 @@ class JarvisLive:
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:
+                            self._set_caption("")
                             if self._turn_done_event:
                                 self._turn_done_event.set()
 
@@ -2095,26 +2178,34 @@ class JarvisLive:
 
                     if response.tool_call:
                         fn_responses = []
-                        for fc in response.tool_call.function_calls:
-                            print(f"[JARVIS] 📞 {fc.name}")
-                            fr = await self._execute_tool(fc)
-                            fn_responses.append(fr)
+                        self._tool_busy = True
+                        try:
+                            for fc in response.tool_call.function_calls:
+                                print(f"[VERIDIC] 📞 {fc.name}")
+                                fr = await self._execute_tool(fc)
+                                fn_responses.append(fr)
+                        finally:
+                            self._tool_busy = False
                         await self.session.send_tool_response(
                             function_responses=fn_responses
                         )
+                        # Give the server a fresh window to answer the tool result.
+                        self._clear_stall()
+                        self._arm_stall()
                         await self._flush_pending_vision()
         except Exception as e:
-            print(f"[JARVIS] ❌ Recv: {e}")
+            self._set_caption("")
+            print(f"[VERIDIC] ❌ Recv: {e}")
             traceback.print_exc()
             raise
 
     async def _play_audio(self):
-        print("[JARVIS] 🔊 Play started")
+        print("[VERIDIC] 🔊 Play started")
 
         _spk_name = get_output_device()
         _spk_dev  = audio_devices.resolve(_spk_name, "output")
         if _spk_dev is not None:
-            print(f"[JARVIS] 🔊 Output device: {_spk_name}")
+            print(f"[VERIDIC] 🔊 Output device: {_spk_name}")
 
         def _open_spk(dev):
             st = sd.RawOutputStream(
@@ -2135,7 +2226,7 @@ class JarvisLive:
             # cost the user their voice. Fall back to the default and say so.
             if _spk_dev is None:
                 raise
-            print(f"[JARVIS] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
+            print(f"[VERIDIC] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
             self.ui.write_log(f"SYS: Speaker '{_spk_name}' unavailable — using system default.")
             stream = _open_spk(None)
 
@@ -2147,7 +2238,7 @@ class JarvisLive:
             lat = float(getattr(stream, "latency", 0.0) or 0.0)
             if 0.0 < lat < 1.0:
                 self._out_latency = lat
-            print(f"[JARVIS] 🔊 Output latency {self._out_latency*1000:.0f} ms "
+            print(f"[VERIDIC] 🔊 Output latency {self._out_latency*1000:.0f} ms "
                   f"→ echo tail {(self._out_latency + _TAIL_MARGIN)*1000:.0f} ms")
         except Exception:
             pass
@@ -2236,7 +2327,7 @@ class JarvisLive:
                 except (RuntimeError, asyncio.CancelledError):
                     break   # executor shutting down — exit cleanly
         except Exception as e:
-            print(f"[JARVIS] ❌ Play: {e}")
+            print(f"[VERIDIC] ❌ Play: {e}")
             raise
         finally:
             self.set_speaking(False)
@@ -2318,7 +2409,7 @@ class JarvisLive:
             turns={"role": "user", "parts": [{"text": p1}]},
             turn_complete=True,
         )
-        print("[JARVIS] Briefing phase 1 (greeting) sent.")
+        print("[VERIDIC] Briefing phase 1 (greeting) sent.")
         if not want_news and not extra:
             return
 
@@ -2374,8 +2465,10 @@ class JarvisLive:
                 elif not failed:
                     # Show on UI content panel immediately
                     default_topic = topic == "top world news today"
+                    # announce=True: briefing/news is an unprompted delivery and
+                    # posts a notice-board row until acknowledged.
                     self.ui.show_content("NEWS — top world news today" if default_topic else "NEWS",
-                                         news_text)
+                                         news_text, True)
 
                     p2 = (
                         f"[BRIEFING] Here are today's news headlines ({topic}):\n{news_text}\n\n"
@@ -2395,10 +2488,10 @@ class JarvisLive:
                     turns={"role": "user", "parts": [{"text": p2}]},
                     turn_complete=True,
                 )
-                print("[JARVIS] Briefing phase 2 (news) sent.")
+                print("[VERIDIC] Briefing phase 2 (news) sent.")
             except Exception as e:
                 print(f"[Briefing] Phase 2 error: {e}")
-                print(f"[JARVIS] Briefing phase 2 failed: {e}")
+                print(f"[VERIDIC] Briefing phase 2 failed: {e}")
                 self.ui.write_log("SYS: Could not fetch the news for the briefing.")
 
         self._keep_task(asyncio.create_task(_deliver_news()))
@@ -2455,6 +2548,16 @@ class JarvisLive:
             except Exception as e:
                 print(f"[Monitor] ⚠️ Could not send alert: {e}")
 
+    async def _warm_face_engine(self) -> None:
+        """Load the local face model in the background so the first enroll is fast."""
+        try:
+            await asyncio.sleep(2.0)
+            from actions import tejas_engine
+            ok, detail = await asyncio.to_thread(tejas_engine.engine_available)
+            print(f"[VERIDIC] Face engine {'ready' if ok else 'unavailable: ' + detail}")
+        except Exception as e:
+            print(f"[VERIDIC] Face engine warmup skipped: {e}")
+
     # ── Background monitor ──────────────────────────────────────────────────────
 
     async def _run_background_monitor(self) -> None:
@@ -2482,7 +2585,7 @@ class JarvisLive:
                                 turns={"role": "user", "parts": [{"text": msg}]},
                                 turn_complete=True,
                             )
-                            print("[JARVIS] Monitor alert sent.")
+                            print("[VERIDIC] Monitor alert sent.")
                             await asyncio.sleep(6)   # gap between consecutive alerts
                     except Exception as e:
                         print(f"[Monitor] ⚠️ Background check error: {e}")
@@ -2525,7 +2628,7 @@ class JarvisLive:
                     turns={"role": "user", "parts": [{"text": prompt}]},
                     turn_complete=True,
                 )
-                print("[JARVIS] Proactive check-in.")
+                print("[VERIDIC] Proactive check-in.")
             except Exception as e:
                 print(f"[Proactive] ⚠️ {e}")
 
@@ -2649,7 +2752,7 @@ class JarvisLive:
                         f"SYS: {llm_id} "
                         + ("can see images." if seen else "is text only."))
                 except Exception as e:
-                    print(f"[JARVIS] vision check skipped: {e}")
+                    print(f"[VERIDIC] vision check skipped: {e}")
 
             caps = dict(getattr(llm, "caps", {}) or {})
             caps["audio_out"] = bool(str(pipe.get("tts") or "").strip())
@@ -2664,7 +2767,7 @@ class JarvisLive:
             if note != getattr(self, "_engine_fail_said", ""):
                 self._engine_fail_said = note
                 self.ui.write_log(note)
-            print(f"[JARVIS] Pipeline engine unavailable: {e}")
+            print(f"[VERIDIC] Pipeline engine unavailable: {e}")
             return None
 
     @asynccontextmanager
@@ -2753,10 +2856,22 @@ class JarvisLive:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
+        # Background timetable reminders, weekly reports, and Telegram commands.
+        try:
+            from core.automation import start_scheduler
+            start_scheduler(log=lambda m: print(f"[Automation] {m}"))
+        except Exception as e:
+            print(f"[Automation] Disabled: {e}")
+        try:
+            from core.telegram_bot import start_bot_listener
+            start_bot_listener(log=lambda m: print(f"[TelegramBot] {m}"))
+        except Exception as e:
+            print(f"[TelegramBot] Disabled: {e}")
+
         while True:
             try:
                 self._ensure_executor()
-                print("[JARVIS] Connecting...")
+                print("[VERIDIC] Connecting...")
                 self.ui.set_state("THINKING")
                 # Pick the rung to open the conversation on. A model resting
                 # off a quota limit is skipped; the name is published back to
@@ -2764,7 +2879,7 @@ class JarvisLive:
                 global LIVE_MODEL
                 LIVE_MODEL = _gemini.live_model()
                 live_model = LIVE_MODEL
-                print(f"[JARVIS] Live model: {live_model}")
+                print(f"[VERIDIC] Live model: {live_model}")
 
                 _resumed_with = self._resume_handle is not None
 
@@ -2827,7 +2942,7 @@ class JarvisLive:
                     self._vision_last_time     = 0.0
                     self._interrupted          = False
 
-                    print("[JARVIS] Connected.")
+                    print("[VERIDIC] Connected.")
                     if _resumed_with:
                         # Say it plainly: the difference between "it reconnected"
                         # and "it reconnected and still knows what we were doing"
@@ -2860,11 +2975,11 @@ class JarvisLive:
                     if self._wake_enabled and wake_ok and (first_connect or not self._awake):
                         self._awake = False
                         self.ui.set_state("SLEEPING")
-                        self.ui.write_log("SYS: JARVIS online — sleeping. Say 'Hey Jarvis' to wake me.")
+                        self.ui.write_log(f"SYS: Veridic 1.0 online — sleeping. Say '{get_wake_phrase().title()}' to wake me.")
                     else:
                         self._awake = True
                         self.ui.set_state("LISTENING")
-                        self.ui.write_log("SYS: JARVIS online.")
+                        self.ui.write_log("SYS: Veridic 1.0 online.")
 
                     # What this machine will not permit, said once, on screen.
                     #
@@ -2900,6 +3015,7 @@ class JarvisLive:
                         tg.create_task(self._run_background_monitor())
                         tg.create_task(self._run_proactive_mode())
                     tg.create_task(self._run_sleep_watch())
+                    tg.create_task(self._warm_face_engine())
                     if self._dashboard:
                         tg.create_task(self._relay_phone_audio())
 
@@ -2934,7 +3050,7 @@ class JarvisLive:
                 # Voluntary reconnect (voice change) — not an error. Rebuild the
                 # session immediately with no backoff and no scary logs.
                 if _is_reconnect_signal(e):
-                    print("[JARVIS] Voluntary reconnect requested.")
+                    print("[VERIDIC] Voluntary reconnect requested.")
                     if not _keep_context_of(e):
                         # A deliberate clean slate (voice change) — drop the
                         # handle so the next connect really does start empty.
@@ -2954,14 +3070,14 @@ class JarvisLive:
                     or "INVALID_ARGUMENT" in str(e)
                     or "NOT_FOUND" in str(e)
                 ):
-                    print("[JARVIS] 🔗 Resumption handle rejected — starting a fresh session")
+                    print("[VERIDIC] 🔗 Resumption handle rejected — starting a fresh session")
                     self.ui.write_log("SYS: Could not restore the conversation — starting fresh.")
                     self._resume_handle = None
                     self._conn_backoff = 0
                     continue
 
                 err_str = str(e)
-                print(f"[JARVIS] Error ({type(e).__name__}): {e}")
+                print(f"[VERIDIC] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
                 # Out of quota, or this model is not available to this key —
@@ -2994,7 +3110,7 @@ class JarvisLive:
                     or "thinking" in err_str.lower()
                 ):
                     self._tuned_live = False
-                    print("[JARVIS] Live tuning rejected — reconnecting without it.")
+                    print("[VERIDIC] Live tuning rejected — reconnecting without it.")
                     continue
 
                 # Proactive audio rejected by the server (preview API drift) —
@@ -3018,7 +3134,7 @@ class JarvisLive:
                     self.ui.prompt_reconfig()
                     while not self.ui._win._ready:
                         await asyncio.sleep(1)
-                    print("[JARVIS] New API key saved — reconnecting...")
+                    print("[VERIDIC] New API key saved — reconnecting...")
                     self._conn_backoff = 3
                     continue
 
@@ -3049,7 +3165,7 @@ class JarvisLive:
                 await self._dashboard.broadcast({"type": "status", "state": "sleeping"})
 
             delay = getattr(self, "_conn_backoff", 3)
-            print(f"[JARVIS] Reconnecting in {delay}s...")
+            print(f"[VERIDIC] Reconnecting in {delay}s...")
             await asyncio.sleep(delay)
 
 def _exit_process(code: int = 0) -> None:
@@ -3095,7 +3211,7 @@ def main():
         try:
             jarvis.finish()
         except Exception as e:
-            print(f"[JARVIS] finish: {e!r}")
+            print(f"[VERIDIC] finish: {e!r}")
     _exit_process(0)
 
 if __name__ == "__main__":

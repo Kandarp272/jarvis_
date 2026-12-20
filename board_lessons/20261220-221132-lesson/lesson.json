@@ -1,0 +1,48 @@
+{
+  "id": "20261220-221132-lesson",
+  "title": "PYTHAGOREAN THEOREM",
+  "subject": "",
+  "grade": "",
+  "bg_mode": "chalk_green",
+  "created_at": "2026-12-20T22:12:22",
+  "updated_at": "2026-12-20T22:13:50",
+  "page_count": 1,
+  "stroke_count": 0,
+  "shape_count": 0,
+  "summary": "PYTHAGOREAN THEOREM\n\nKey Concepts:\n\nApplies ONLY into right-angled triangles.\nRelates the lengths of the two legs and the hypotenuse.\nThe square of the hypotenuse equals the sum of the squares of the other two sides.\n\nFormulas:\na^2 + b^2 = c^2\nc = sqrt(a^2 + b^2)\nHypotenuse (c) is always the longest side, opposite the 90 degree angle.\n\nSteps / Example:\n\n1. Identify the legs (a, b) and the hypotenuse (c).\n2. Substitute known lengths into a^2 + b^2 = c^2.\n3. Solve for the missing variable.\nExample: If legs are 3 and 4, then 3^2 + 4^2 = c^2 -> 9 + 16 = 25 -> c = sqrt(25) = 5.\n\nCommon Mistakes:\n\nIncorrectly identifying the hypotenuse; it must be 'c'.\nAdding coefficients incorrectly, e.g., (a+b)^2 instead of a^2 + b^2.\nForgetting to take the square root at the final step.\n\nSummary:\n* The Pythagorean theorem formula is a^2 + b^2 = c^2, where 'c' is the longest side (hypotenuse) and 'a' and 'b' are the other two sides (legs).\n* This rule applies only to right-angled triangles to find a missing side length.\n* To solve for a missing leg, subtract the known leg square from the hypotenuse square; to find the hypotenuse, add both leg squares, then take the square root of the result.",
+  "extracted_text": "Page 1: Page 1 | PYTHAGOREAN THEOREM\nKey Concepts:\nApplies ONLY into right-angled triangles.\nRelates the lengths of the two legs and the hypotenuse.\nThe square of the hypotenuse equals the sum of the squares of the other two sides.\n\nFormulas:\na^2 + b^2 = c^2\nc = sqrt(a^2 + b^2)\nHypotenuse (c) is always the longest side, opposite the 90 degree angle.\n\nSteps / Example:\n1. Identify the legs (a, b) and the hypotenuse (c).\n2. Substitute known lengths into a^2 + b^2 = c^2.\n3. Solve for the missing variable.\nExample: If legs are 3 and 4, then 3^2 + 4^2 = c^2 -> 9 + 16 = 25 -> c = sqrt(25) = 5.\n\nCommon Mistakes:\nIncorrectly identifying the hypotenuse; it must be 'c'.\nAdding coefficients incorrectly, e.g., (a+b)^2 instead of a^2 + b^2.\nForgetting to take the square root at the final step. | PYTHAGOREAN THEOREM\n\nKey Concepts:\n\nApplies ONLY into right-angled triangles.\nRelates the lengths of the two legs and the hypotenuse.\nThe square of the hypotenuse equals the sum of the squares of the other two sides.\n\nFormulas:\na^2 + b^2 = c^2\nc = sqrt(a^2 + b^2)\nHypotenuse (c) is always the longest side, opposite the 90 degree angle.\n\nSteps / Example:\n\n1. Identify the legs (a, b) and the hypotenuse (c).\n2. Substitute known lengths into a^2 + b^2 = c^2.\n3. Solve for the missing variable.\nExample: If legs are 3 and 4, then 3^2 + 4^2 = c^2 -> 9 + 16 = 25 -> c = sqrt(25) = 5.\n\nCommon Mistakes:\n\nIncorrectly identifying the hypotenuse; it must be 'c'.\nAdding coefficients incorrectly, e.g., (a+b)^2 instead of a^2 + b^2.\nForgetting to take the square root at the final step.\n\nSummary:\n* The Pythagorean theorem formula is a^2 + b^2 = c^2, where 'c' is the longest side (hypotenuse) and 'a' and 'b' are the other two sides (legs).\n* This rule applies only to right-angled triangles to find a missing side length.\n* To solve for a missing leg, subtract the known leg square from the hypotenuse square; to find the hypotenuse, add both leg squares, then take the square root of the result.",
+  "folder": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-221132-lesson",
+  "png_paths": [
+    "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-221132-lesson\\page_01.png"
+  ],
+  "pdf_path": "C:\\Users\\admin\\Desktop\\Face Recognition\\repo\\board_lessons\\20261220-221132-lesson\\pythagorean-theorem.pdf",
+  "pages": [
+    {
+      "title": "Page 1",
+      "strokes": [],
+      "shapes": [],
+      "texts": [
+        {
+          "x": 68.0,
+          "y": 56.0,
+          "w": 1440.0,
+          "size": 25,
+          "color": "chalk",
+          "text": "PYTHAGOREAN THEOREM\nKey Concepts:\nApplies ONLY into right-angled triangles.\nRelates the lengths of the two legs and the hypotenuse.\nThe square of the hypotenuse equals the sum of the squares of the other two sides.\n\nFormulas:\na^2 + b^2 = c^2\nc = sqrt(a^2 + b^2)\nHypotenuse (c) is always the longest side, opposite the 90 degree angle.\n\nSteps / Example:\n1. Identify the legs (a, b) and the hypotenuse (c).\n2. Substitute known lengths into a^2 + b^2 = c^2.\n3. Solve for the missing variable.\nExample: If legs are 3 and 4, then 3^2 + 4^2 = c^2 -> 9 + 16 = 25 -> c = sqrt(25) = 5.\n\nCommon Mistakes:\nIncorrectly identifying the hypotenuse; it must be 'c'.\nAdding coefficients incorrectly, e.g., (a+b)^2 instead of a^2 + b^2.\nForgetting to take the square root at the final step.",
+          "is_ai": true,
+          "handwritten": true,
+          "font": "Ink Free",
+          "headings": [
+            "common mistakes:",
+            "key concepts:",
+            "steps / example:"
+          ],
+          "tilt": 0.0
+        }
+      ],
+      "images": [],
+      "ai_text": "PYTHAGOREAN THEOREM\n\nKey Concepts:\n\nApplies ONLY into right-angled triangles.\nRelates the lengths of the two legs and the hypotenuse.\nThe square of the hypotenuse equals the sum of the squares of the other two sides.\n\nFormulas:\na^2 + b^2 = c^2\nc = sqrt(a^2 + b^2)\nHypotenuse (c) is always the longest side, opposite the 90 degree angle.\n\nSteps / Example:\n\n1. Identify the legs (a, b) and the hypotenuse (c).\n2. Substitute known lengths into a^2 + b^2 = c^2.\n3. Solve for the missing variable.\nExample: If legs are 3 and 4, then 3^2 + 4^2 = c^2 -> 9 + 16 = 25 -> c = sqrt(25) = 5.\n\nCommon Mistakes:\n\nIncorrectly identifying the hypotenuse; it must be 'c'.\nAdding coefficients incorrectly, e.g., (a+b)^2 instead of a^2 + b^2.\nForgetting to take the square root at the final step.\n\nSummary:\n* The Pythagorean theorem formula is a^2 + b^2 = c^2, where 'c' is the longest side (hypotenuse) and 'a' and 'b' are the other two sides (legs).\n* This rule applies only to right-angled triangles to find a missing side length.\n* To solve for a missing leg, subtract the known leg square from the hypotenuse square; to find the hypotenuse, add both leg squares, then take the square root of the result.",
+      "bg_image": ""
+    }
+  ]
+}

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import importlib.util
 import os
 import platform
 import shutil
@@ -11,76 +10,15 @@ import subprocess
 import threading
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
-from core import appidentity, outcome
-
-# Importing playwright cost 198 ms at every launch, paid by action discovery
-# whether or not a browser was ever opened. It is the second-largest import in
-# the project after pyautogui, and together the two were 78% of all module
-# import time on the boot path.
-#
-# WHY THIS STILL RAISES WHEN PLAYWRIGHT IS MISSING
-#     The eager import had a second job nobody wrote down: when playwright was
-#     absent this module failed to load, action_loader dropped it, and the model
-#     was never offered a browser tool it could not serve. Deferring the import
-#     without keeping that would declare `browser_control` on a machine that
-#     cannot run it — the model would call it, get an exception, and describe a
-#     page it never opened. Exactly the failure mode this project spent Mark LVI
-#     removing from local engines.
-#
-#     So the check stays at module scope and still stops the module loading; it
-#     just asks find_spec instead of executing the package. 1 ms instead of 198,
-#     same outcome, and a sentence that says what to install.
-if importlib.util.find_spec("playwright") is None:      # pragma: no cover
-    raise ImportError(
-        "browser_control needs playwright, which is not installed. "
-        "Run: pip install playwright  &&  playwright install chromium"
-    )
-
-# Annotations only — `from __future__ import annotations` above makes every one
-# of them a string, so these names are never looked up at runtime and cost
-# nothing outside a type checker.
-if TYPE_CHECKING:
-    from playwright.async_api import BrowserContext, Page, Playwright
-
-# WHY THIS FILE DOES NOT USE core/lazyimport.py's LazyModule LIKE THE OTHERS
-#     Every other deferral in this project stands a proxy in for a whole module,
-#     because the call sites say `pyautogui.press(...)` and a proxy answers that
-#     the same way the module would. What this file needs are two SYMBOLS out of
-#     a module: a factory function, and an exception class used in `except`.
-#
-#     `except` will not take a proxy. It requires a real class inheriting from
-#     BaseException, checked by the interpreter at the moment the exception is
-#     raised, and a LazyModule there raises TypeError instead of catching
-#     anything — the original error then disappears underneath a complaint about
-#     the except clause. So these two are bound as real globals instead.
-#
-# PlaywrightTimeout starts as a private class that is never raised, so an
-# `except PlaywrightTimeout:` somehow reached before a session exists catches
-# nothing rather than failing that same way.
-class _PlaywrightNotLoaded(Exception):
-    """Placeholder exception — declared so `except` clauses stay valid, and
-    deliberately never raised anywhere."""
-
-
-async_playwright = None
-PlaywrightTimeout: type[BaseException] = _PlaywrightNotLoaded
-
-
-def _load_playwright() -> None:
-    """Import playwright and bind the two runtime symbols. Idempotent."""
-    global async_playwright, PlaywrightTimeout
-    if async_playwright is not None:
-        return
-    from playwright.async_api import (          # noqa: PLC0415 — deliberate
-        async_playwright as _ap,
-        TimeoutError as _timeout,
-    )
-    async_playwright = _ap
-    PlaywrightTimeout = _timeout
-
-
+from playwright.async_api import (
+    async_playwright,
+    BrowserContext,
+    Page,
+    Playwright,
+    TimeoutError as PlaywrightTimeout,
+)
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
 def _normalize_url(url: str) -> str:
@@ -90,12 +28,6 @@ def _normalize_url(url: str) -> str:
     Full URLs pass through unchanged.
     """
     url = url.strip()
-    # Trailing sentence punctuation is never part of an address, and it arrives
-    # more often than anyone would guess: a name lifted out of a sentence brings
-    # the full stop with it, and youtube.com/@name./videos opens an error page
-    # that looks like a page. Stripping it costs nothing and is true of every
-    # site in every language.
-    url = url.rstrip(".,;:!?'\"")
     if not url:
         return "about:blank"
     if "://" in url:
@@ -395,7 +327,7 @@ def _detect_default_browser() -> str:
                 ["defaults", "read",
                  "com.apple.LaunchServices/com.apple.launchservices.secure",
                  "LSHandlers"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                capture_output=True, text=True, timeout=5,
             ).stdout.lower()
             for kw in ("firefox", "opera", "brave", "vivaldi", "safari", "chrome", "edge"):
                 if kw in out:
@@ -403,7 +335,7 @@ def _detect_default_browser() -> str:
         elif _OS == "Linux":
             out = subprocess.run(
                 ["xdg-settings", "get", "default-web-browser"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                capture_output=True, text=True, timeout=5,
             ).stdout.lower()
             for kw in ("firefox", "opera", "brave", "vivaldi", "chrome", "edge"):
                 if kw in out:
@@ -435,72 +367,6 @@ _MAC_APP_NAMES: dict[str, str] = {
 _WIN_EXE_HINTS: dict[str, str] = {"chrome": "chrome", "edge": "msedge"}
 
 
-# Chromium builds the accessibility tree for a PAGE only when it believes
-# something is listening. Nothing an outside program can do convinces it — both
-# a UIA walk and a WM_GETOBJECT probe were tried against a running browser and
-# returned the same empty panes.
-#
-# But the browser we START is ours to configure, and one flag changes the whole
-# picture. Measured on Edge, same page, same profile:
-#
-#     plain                                21 elements, page text: 4
-#     --force-renderer-accessibility       25 elements, page text: 7,
-#                                          including a clickable link
-#
-# That is the difference between a page the assistant can read and click by
-# name, in the user's OWN signed-in browser, and one it has to guess at from a
-# screenshot or drive from a second window where nobody is logged in.
-#
-# It applies only when this launches the browser. A browser already running
-# ignores the flag and simply takes the URL, which is correct: we are not
-# restarting somebody's browser to gain a feature.
-_CHROMIUM_FAMILY = frozenset({"chrome", "edge", "opera", "operagx", "brave",
-                              "vivaldi"})
-
-
-def _launch_flags(name: str) -> list[str]:
-    return (["--force-renderer-accessibility"]
-            if name in _CHROMIUM_FAMILY else [])
-
-
-def _native_outcome(name: str, url: str) -> str:
-    """What a native launch actually established, as opposed to what it asked for.
-
-    THIS RETURNED A SENTENCE SAYING "Opened", AND IT WAS NOT TRUE ENOUGH
-        Handing a URL to a browser executable proves one thing: the executable
-        started. It proves nothing about the page. The address may 404, redirect
-        to a sign-in wall, or - the case that exposed this - be an address the
-        model invented because it did not know the real one.
-
-        Asked to open a user's own YouTube channel, the model guessed a path
-        that does not exist. The browser opened it, this function answered
-        "Opened in operagx: <that address>", and the assistant reported the
-        channel as open while the screen showed an error page. A bare success
-        sentence is exactly the invitation to invent the rest that the rest of
-        this project spent a release removing.
-
-    The browser itself CAN be confirmed, cheaply, from the process table, so
-    that part is reported as fact and the page is reported as unconfirmed. Two
-    different things, said separately, which is the whole point of the outcome
-    vocabulary.
-    """
-    running = bool(appidentity.running(name))
-    if not url:
-        if running:
-            return outcome.done("browser_control", browser=name, opened=True,
-                                verified=True)
-        return outcome.unverified(
-            "browser_control",
-            "the browser was launched but has not appeared in the process list "
-            "yet", browser=name)
-    return outcome.unverified(
-        "browser_control",
-        "the address was handed to the browser, which does not report back - "
-        "whether the page actually loaded, redirected or does not exist is NOT "
-        "known, so it must not be described as open",
-        browser=name, url=url, browser_running=running)
-
-
 def _open_native(url: str, browser_name: Optional[str]) -> str:
     """
     Opens the user's REAL browser normally — with their own profile,
@@ -529,7 +395,7 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
                 cmd = ["open", "-a", app] + ([url] if url else [])
                 try:
                     subprocess.run(cmd, check=True, timeout=10)
-                    return _native_outcome(name, url)
+                    return f"Opened in {name}: {url}" if url else f"Opened {name}."
                 except Exception as e:
                     print(f"[Browser] 'open -a {app}' failed ({e}), trying binary…")
 
@@ -543,18 +409,16 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
         if exe:
             try:
                 subprocess.Popen(
-                    [exe] + _launch_flags(name) + ([url] if url else []),
+                    [exe, url] if url else [exe],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
-                return _native_outcome(name, url)
+                return f"Opened in {name}: {url}" if url else f"Opened {name}."
             except Exception as e:
                 print(f"[Browser] Native launch failed for {name}: {e}")
         print(f"[Browser] '{name}' not found — falling back to default browser.")
 
     if not url:
-        return outcome.failed(
-            "browser_control",
-            "no browser was found and no address was given to open")
+        return "Could not find a browser to open."
 
     # Default browser via the OS — exactly like the user clicking a link.
     try:
@@ -567,32 +431,14 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
                 ["xdg-open", url],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-        # HANDED TO THE OPERATING SYSTEM, NOT CONFIRMED.
-        #
-        # os.startfile / open / xdg-open all return as soon as the request is
-        # accepted. None of them waits for a browser, and none reports whether
-        # the page loaded — the same gap that made open_app say "Opened
-        # Spotify." off the back of a shell starting. Unlike the playwright
-        # path above there is no page object here to read a url from, so this
-        # says what it actually knows.
-        return outcome.unverified(
-            "browser_control",
-            "the address was handed to the system's default browser, which "
-            "does not report back - the page is not confirmed open",
-            url=url)
+        return f"Opened in your default browser: {url}"
     except Exception:
         try:
             if webbrowser.open(url):
-                return outcome.unverified(
-                    "browser_control",
-                    "the address was handed to the default browser, which does "
-                    "not report back - the page is not confirmed open",
-                    url=url)
+                return f"Opened in your default browser: {url}"
         except Exception:
             pass
-        return outcome.failed(
-            "browser_control",
-            "no browser on this system could be opened", url=url)
+        return f"Could not open a browser for: {url}"
 
 
 class _BrowserSession:
@@ -612,11 +458,6 @@ class _BrowserSession:
         self._pw:      Playwright     | None = None
         self._context: BrowserContext | None = None
         self._page:    Page           | None = None
-        # "real" when the user's own browser profile was opened, "separate"
-        # when their browser was already running and a private automation
-        # profile had to be used instead. The difference is every sign-in they
-        # have, so it is reported rather than only printed.
-        self.profile_kind: str = ""
 
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -637,10 +478,6 @@ class _BrowserSession:
         self._loop.run_forever()
 
     async def _async_init(self):
-        # The one door into a live session: nothing in this class reaches
-        # async_playwright or PlaywrightTimeout without coming through here
-        # first, so binding them at this point is enough for the whole file.
-        _load_playwright()
         self._pw = await async_playwright().start()
 
     def run(self, coro, timeout: int = 60) -> str:
@@ -710,7 +547,7 @@ class _BrowserSession:
             try:
                 self._context = await engine_obj.launch_persistent_context(profile, **kwargs)
             except Exception as e:
-                print(f"[Browser] Firefox real profile failed ({e}), using JARVIS profile")
+                print(f"[Browser] Firefox real profile failed ({e}), using VERIDIC profile")
                 jarvis = str(Path.home() / ".jarvis_profiles" / "firefox_jarvis")
                 Path(jarvis).mkdir(parents=True, exist_ok=True)
                 self._context = await engine_obj.launch_persistent_context(jarvis, **kwargs)
@@ -762,48 +599,26 @@ class _BrowserSession:
             + (f" @ {exe}" if exe else "")
         )
 
-        # ASK FIRST, INSTEAD OF WAITING 25 SECONDS TO BE TOLD.
-        #
-        # A Chromium profile can only be open once. If the user already has the
-        # browser running — which is the normal state of a browser — then
-        # launch_persistent_context on their real profile cannot succeed, and
-        # the way it fails is by sitting on the timeout above before raising.
-        # Every "open this page" then cost twenty-five seconds of nothing
-        # before the fallback even started, and the fallback is a profile with
-        # none of their sign-ins in it.
-        #
-        # Whether the browser is running is a question the process table
-        # answers in milliseconds, and core/appidentity was already built to
-        # ask it. Knowing up front turns a long silence into an immediate,
-        # explainable outcome.
-        already = appidentity.running(self.browser_name)
-        if already:
-            print(f"[Browser] {self.browser_name} is already running "
-                  f"({len(already)} processes) — its profile is locked, so the "
-                  f"separate automation profile will be used.")
-        else:
-            try:
-                self._context = await engine_obj.launch_persistent_context(profile, **kwargs)
-                self._page = await self._adopt_page()
-                self.profile_kind = "real"
-                print(f"[Browser] ✅ Launched [{label}] profile={profile}")
-                return
-            except Exception as e:
-                print(f"[Browser] ⚠️  Real profile failed for {label}: {e}")
+        try:
+            self._context = await engine_obj.launch_persistent_context(profile, **kwargs)
+            self._page = await self._adopt_page()
+            print(f"[Browser] ✅ Launched [{label}] profile={profile}")
+            return
+        except Exception as e:
+            print(f"[Browser] ⚠️  Real profile failed for {label}: {e}")
 
         # The real profile could not be opened (browser already open / locked
         # profile / newer Chrome versions block the real profile under
-        # automation). Fall back to a persistent JARVIS automation profile —
+        # automation). Fall back to a persistent VERIDIC automation profile —
         # accounts logged in here once stay logged in on later sessions too.
         jarvis_profile = str(Path.home() / ".jarvis_profiles" / self.browser_name)
         Path(jarvis_profile).mkdir(parents=True, exist_ok=True)
-        print(f"[Browser] Retrying with JARVIS profile: {jarvis_profile}")
+        print(f"[Browser] Retrying with VERIDIC profile: {jarvis_profile}")
 
         try:
             self._context = await engine_obj.launch_persistent_context(jarvis_profile, **kwargs)
             self._page = await self._adopt_page()
-            self.profile_kind = "separate"
-            print(f"[Browser] ✅ Launched [{label}] with JARVIS profile "
+            print(f"[Browser] ✅ Launched [{label}] with VERIDIC profile "
                   f"(sign-ins persist across sessions)")
         except Exception as e2:
             raise RuntimeError(f"Could not launch {self.browser_name}: {e2}") from e2
@@ -846,33 +661,8 @@ class _BrowserSession:
                 print(f"[Browser] New-tab retry failed: {e}")
 
         if result_url and result_url not in ("about:blank", "", None):
-            # Verified, and cheaply: this is the page's OWN url read back after
-            # navigation, not the one we asked for. A redirect, a login wall or
-            # a captive portal all show up here as a different address, which
-            # is exactly what the user needs to hear about.
-            #
-            # The profile is reported for the same reason. When the user's
-            # browser was already running its profile is locked, so the page
-            # opens in a separate one where they are signed in to nothing —
-            # and a Gmail that asks them to log in looks like a broken
-            # assistant unless somebody says why.
-            if self.profile_kind == "separate":
-                return outcome.unverified(
-                    "browser_control",
-                    f"the page opened at {result_url}, but "
-                    f"{self.browser_name} was already running so its profile "
-                    f"was locked - this window uses a separate profile where "
-                    f"the user is NOT signed in to anything. Closing "
-                    f"{self.browser_name} first would let their own profile be "
-                    f"used",
-                    opened=result_url, profile="separate")
-            return outcome.done("browser_control", opened=result_url,
-                                profile=self.profile_kind or "real",
-                                verified=True)
-        return outcome.failed(
-            "browser_control",
-            "the page stayed blank - the address may be wrong, or the site may "
-            "not have answered", url=url)
+            return f"Opened: {result_url}"
+        return f"Could not open: {url}"
 
     async def search(self, query: str, engine: str = "google") -> str:
         base = _SEARCH_ENGINES.get(engine.lower(), _SEARCH_ENGINES["google"])
@@ -887,13 +677,9 @@ class _BrowserSession:
             if selector:
                 await page.click(selector, timeout=8_000)
                 return f"Clicked selector: {selector}"
-            return outcome.failed("browser_control",
-                                  "no element was named to click")
+            return "No selector or text provided."
         except PlaywrightTimeout:
-            return outcome.failed(
-                "browser_control",
-                "no element matching that appeared on the page in time",
-                selector=selector or text)
+            return "Element not found (timeout)."
         except Exception as e:
             return f"Click error: {e}"
 
@@ -905,9 +691,7 @@ class _BrowserSession:
             if clear_first:
                 await el.clear()
             await el.type(text, delay=50)
-            # playwright raises when the field is not there, so reaching this
-            # line means the text went into a real input.
-            return outcome.done("browser_control", typed=True, verified=True)
+            return "Text typed."
         except Exception as e:
             return f"Type error: {e}"
 
@@ -1139,42 +923,6 @@ class _SessionRegistry:
 
 _registry = _SessionRegistry()
 
-# Every action this tool answers to. One list, used by the failure message and
-# by nothing else — it exists so that being told "that is not an action" also
-# tells you what the actions ARE.
-_ACTIONS = (
-    "go_to", "search", "new_tab", "close_tab",
-    "click", "smart_click", "type", "smart_type", "fill_form", "press",
-    "scroll", "get_text", "get_url", "screenshot",
-    "back", "forward", "reload",
-    "switch", "list_browsers", "close", "close_all",
-)
-
-
-def _unknown_action(action: str) -> str:
-    """Refuse an action this tool does not have, and say what it does have.
-
-    THE OLD ANSWER WAS A SENTENCE, AND A SENTENCE IS NOT A FAILURE
-        `f"Unknown browser action: '{action}'"` is a plain string. Nothing above
-        this file could tell it apart from a success: it does not start with a
-        status, so `outcome.is_problem` reads it as fine, the screen agent's
-        loop counted the step as performed, and the assistant said the browser
-        control function "couldn't understand the action" only because the model
-        happened to read the English.
-
-        Worse, it taught nothing. A caller told "unknown action 'open'" and
-        nothing else has exactly one move available, which is to guess again.
-        Observed doing precisely that: open, then "", then open.
-
-    So this is a real failure with the valid list attached. A planner that
-    reads it can correct itself on the next attempt instead of re-rolling.
-    """
-    return outcome.failed(
-        "browser_control",
-        f"there is no browser action called {action or '(empty)'!r}",
-        valid_actions=", ".join(_ACTIONS))
-
-
 def browser_control(
     parameters:    dict = None,
     response=None,
@@ -1184,7 +932,7 @@ def browser_control(
     params  = parameters or {}
     action  = params.get("action", "").lower().strip()
     browser = params.get("browser", "").lower().strip() or None
-    result  = _unknown_action(action)
+    result  = "Unknown action."
 
     if action == "switch":
         target = browser or params.get("target", "").lower().strip()
@@ -1194,22 +942,6 @@ def browser_control(
 
     if action == "list_browsers":
         result = _registry.list_sessions()
-        _log(player, result)
-        return result
-
-    if action in ("close", "close_all") and not _registry.has(browser if action == "close" else None):
-        # "Close my browser windows" reached this tool, which only ever closes
-        # windows it opened itself - and there are none. Answering "All
-        # browsers closed: none" left the user's browser open and the model
-        # believing it was done (bench 2026-11-03, half the runs). Said
-        # plainly, with the call that does it: the model makes it next.
-        name = browser or _registry._active_browser or _detect_default_browser()
-        result = outcome.failed(
-            "browser_control",
-            "this tool closes only windows it opened itself, and it has none open. "
-            f"To close the user's own browser, call computer_control with "
-            f"action='close_app' and app_name='{name}' now",
-            browser=name)
         _log(player, result)
         return result
 
@@ -1256,11 +988,7 @@ def browser_control(
             nav_url = params.get("url", "").strip()
 
         result = _open_native(nav_url, browser)
-        # Remembered unless it outright FAILED. `unverified` is now the normal
-        # answer for a native open - the browser does not report back - and
-        # treating that as a problem would stop the automation session ever
-        # resuming the page the user is actually looking at.
-        if nav_url and not result.startswith(f"status={outcome.FAILED} "):
+        if result.startswith("Opened") and nav_url:
             _registry.note_native_url(_normalize_url(nav_url))
         _log(player, result)
         return result
@@ -1314,7 +1042,7 @@ def browser_control(
         elif action == "reload":
             result = sess.run(sess.reload())
         else:
-            result = _unknown_action(action)
+            result = f"Unknown browser action: '{action}'"
 
     except concurrent.futures.TimeoutError:
         result = f"Browser action '{action}' timed out (60s)."
@@ -1326,62 +1054,16 @@ def browser_control(
 
 
 def _log(player, text: str):
-    # ONE line, once. This printed the same string twice whenever a player was
-    # attached - which is always, in the real app - and the second copy read in
-    # the terminal like a second navigation. "Opened in operagx: <url>" twice in
-    # a row looks exactly like the browser being opened twice, and time was
-    # spent looking for a double-open that had never happened.
-    print(f"[Browser] {str(text)[:80]}")
+    short = str(text)[:80]
+    print(f"[Browser] {short}")
+    if player:
+        player.write_log(f"[browser] {short[:60]}")
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "browser_control",
-    "description": (
-        "Controls the web browser and everything INSIDE a web page: open an "
-        "address, search, click, type, scroll, read the page, manage tabs, go "
-        "back and forward. Anything happening on a website is this tool - it "
-        "reads the page itself, which nothing else in the assistant can do. "
-        "NOT FOR PLAYING A VIDEO OR SONG - on YouTube too, and in Chrome or any "
-        "browser: that is video_player (where='browser' for the user's own "
-        "browser); it finds the video itself instead of leaving a page of "
-        "results. 'close' and 'close_all' close only windows THIS tool opened; "
-        "to close the user's own browser or its windows, use computer_control "
-        "action='close_app'. "
-        "THIS TOOL OPENS THE BROWSER ITSELF. Never call open_app for the "
-        "browser first - doing both launches it twice, the second copy on a "
-        "different profile with none of the user's sign-ins. 'Open Chrome and "
-        "go to YouTube' is ONE call to this tool. "
-        "NEVER INVENT AN ADDRESS. Only pass a url you actually know. Anything "
-        "belonging to the user personally - their own channel, profile, "
-        "account page, inbox or playlist - has an address you do NOT know, and "
-        "guessing a path produces an error page that looks like a working one. "
-        "When the exact address is not known: open the site's own address "
-        "(youtube.com, instagram.com) and get to the rest with smart_click on "
-        "what the page shows, or use action='search', or ask the user. A "
-        "guessed path is never acceptable. "
-        "TO CLICK OR TYPE ON A PAGE, PREFER action='smart_click' or "
-        "action='smart_type' with a 'description' of what the thing SAYS on "
-        "screen - the visible label, in the page's own language. They search "
-        "the page by role, label, placeholder and text and find it. Plain "
-        "'click' with a 'selector' needs a CSS selector that is exactly right "
-        "for that site's markup, which is not something to guess at; use it "
-        "only when the selector is known. "
-        "For a job on a page that takes several steps - open a site, then find "
-        "and click something on it - call 'screen_agent' instead: it plans the "
-        "steps, calls this tool for each of them, and checks after every one "
-        "that it actually worked. "
-        "Read the status it returns. 'done' means it was confirmed - for an "
-        "open, the url reported back is the page's OWN address, so if it "
-        "differs from what was asked for the site redirected and the user "
-        "should be told. 'unverified' means the address was handed to a browser "
-        "that does not report back: whether the page loaded, redirected or does "
-        "not exist is unknown, so say it was opened but NOT confirmed and never "
-        "that the page is up. 'failed' means nothing happened."
-    ),
-    "brief": (
-        "Controls the web browser: open a URL, navigate, click, read the page."
-    ),
+    "description": "Controls any web browser. Use for: opening websites, searching the web, clicking elements, filling forms, scrolling, screenshots, navigation, any web-based task. Simple open/search requests launch the user's own browser normally (their real profile and logged-in accounts); interactive actions (click, type, fill_form...) attach an automation browser. Always pass the 'browser' parameter when the user specifies a browser (e.g. 'open in Edge', 'use Firefox', 'open Chrome'). Multiple browsers can run simultaneously.",
     "parameters": {
         "type": "OBJECT",
         "properties": {

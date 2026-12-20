@@ -1,0 +1,208 @@
+{
+  "root": {
+    "class": "HeaderBar",
+    "objectName": "",
+    "selectorNote": "MainWindow._header (HeaderBar, constructed in gui/window.py _build_header)",
+    "geometry": {
+      "x": 0,
+      "y": 0,
+      "w": 980,
+      "h": 54
+    },
+    "layout": {
+      "margins": [
+        18,
+        4,
+        18,
+        6
+      ],
+      "spacing": 12
+    },
+    "fixedHeightPx": 54
+  },
+  "children": {
+    "logo": {
+      "class": "ArcLogo",
+      "geometry": {
+        "x": 18,
+        "y": 9,
+        "w": 34,
+        "h": 34
+      }
+    },
+    "name": {
+      "text": "JARVIS",
+      "geometry": {
+        "x": 64,
+        "y": 4,
+        "w": 238,
+        "h": 22
+      },
+      "font": {
+        "requestedFamilies": [
+          "Bahnschrift",
+          "Arial Narrow",
+          "Segoe UI",
+          "SF Pro Display",
+          "Helvetica Neue",
+          "Noto Sans",
+          "DejaVu Sans"
+        ],
+        "resolvedFamily": "Bahnschrift",
+        "pixelSize": 13,
+        "pointSize": 10.0,
+        "weight": 600,
+        "italic": false,
+        "letterSpacingPx": 0.0
+      },
+      "styleSheet": "color: #ece3cb; background: transparent;",
+      "colour": "#ece3cb"
+    },
+    "subtitle": {
+      "text": "MARK LVIII  ·  PERSONAL AI SYSTEM",
+      "geometry": {
+        "x": 64,
+        "y": 26,
+        "w": 238,
+        "h": 22
+      },
+      "font": {
+        "requestedFamilies": [
+          "Cascadia Mono",
+          "Consolas",
+          "SF Mono",
+          "Menlo",
+          "DejaVu Sans Mono",
+          "Courier New"
+        ],
+        "resolvedFamily": "Consolas",
+        "pixelSize": 10,
+        "pointSize": -1.0,
+        "weight": 400,
+        "italic": false,
+        "letterSpacingPx": 1.19
+      },
+      "styleSheet": "color: #8b8474; background: transparent;",
+      "colour": "#8b8474"
+    },
+    "stateChip": {
+      "class": "StateChip",
+      "geometry": {
+        "x": 478,
+        "y": 11,
+        "w": 200,
+        "h": 30
+      },
+      "font": {
+        "requestedFamilies": [
+          "Bahnschrift",
+          "Arial Narrow",
+          "Segoe UI",
+          "SF Pro Display",
+          "Helvetica Neue",
+          "Noto Sans",
+          "DejaVu Sans"
+        ],
+        "resolvedFamily": "Bahnschrift",
+        "pixelSize": 12,
+        "pointSize": -1.0,
+        "weight": 600,
+        "italic": false,
+        "letterSpacingPx": 2.59
+      },
+      "currentState": "LISTENING"
+    },
+    "clock": {
+      "text": "15:47:25",
+      "geometry": {
+        "x": 854,
+        "y": 4,
+        "w": 108,
+        "h": 22
+      },
+      "font": {
+        "requestedFamilies": [
+          "Cascadia Mono",
+          "Consolas",
+          "SF Mono",
+          "Menlo",
+          "DejaVu Sans Mono",
+          "Courier New"
+        ],
+        "resolvedFamily": "Consolas",
+        "pixelSize": 15,
+        "pointSize": -1.0,
+        "weight": 400,
+        "italic": false,
+        "letterSpacingPx": 1.0
+      },
+      "styleSheet": "color: #f2ead6; background: transparent;",
+      "colour": "#f2ead6"
+    },
+    "date": {
+      "text": "Fri 18 Dec 2026",
+      "geometry": {
+        "x": 854,
+        "y": 26,
+        "w": 108,
+        "h": 22
+      },
+      "font": {
+        "requestedFamilies": [
+          "Cascadia Mono",
+          "Consolas",
+          "SF Mono",
+          "Menlo",
+          "DejaVu Sans Mono",
+          "Courier New"
+        ],
+        "resolvedFamily": "Consolas",
+        "pixelSize": 10,
+        "pointSize": -1.0,
+        "weight": 400,
+        "italic": false,
+        "letterSpacingPx": 1.19
+      },
+      "styleSheet": "color: #8b8474; background: transparent;",
+      "colour": "#8b8474"
+    }
+  },
+  "colors": {
+    "ground": "#121216",
+    "bottomRule": "#8a6d3b",
+    "name": "#ece3cb",
+    "subtitle": "#8b8474",
+    "clock": "#f2ead6",
+    "date": "#8b8474",
+    "stateChipByState": {
+      "INITIALISING": {
+        "token": "PRI",
+        "value": "#ece3cb"
+      },
+      "LISTENING": {
+        "token": "GREEN",
+        "value": "#3fae72"
+      },
+      "SPEAKING": {
+        "token": "ACC",
+        "value": "#e63b2e"
+      },
+      "THINKING": {
+        "token": "ACC2",
+        "value": "#d98a2b"
+      },
+      "PROCESSING": {
+        "token": "ACC2",
+        "value": "#d98a2b"
+      },
+      "MUTED": {
+        "token": "MUTED_C",
+        "value": "#d92b3a"
+      }
+    }
+  },
+  "statesSeen": {
+    "default": "INITIALISING",
+    "listening": "LISTENING"
+  }
+}

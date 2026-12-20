@@ -1,0 +1,184 @@
+{
+  "root": {
+    "class": "QFrame",
+    "objectName": "ChatDock",
+    "selectorNote": "MainWindow._chat_dock (ChatDock frame in gui/window.py _build_chat_dock)",
+    "geometry": {
+      "x": 138,
+      "y": 496,
+      "w": 532,
+      "h": 132
+    },
+    "fixedHeightPx": 132,
+    "layout": {
+      "margins": [
+        8,
+        6,
+        8,
+        6
+      ],
+      "spacing": 4
+    },
+    "styleSheet": "#ChatDock { background: #17171d; border: 1px solid #33302a; }"
+  },
+  "chat": {
+    "class": "ChatLogWidget",
+    "geometry": {
+      "x": 147,
+      "y": 503,
+      "w": 514,
+      "h": 74
+    },
+    "font": {
+      "requestedFamilies": [
+        "Bahnschrift",
+        "Arial Narrow",
+        "Segoe UI",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Noto Sans",
+        "DejaVu Sans"
+      ],
+      "resolvedFamily": "Bahnschrift",
+      "pixelSize": 13,
+      "pointSize": -1.0,
+      "weight": 400,
+      "italic": false,
+      "letterSpacingPx": 0.0
+    },
+    "entries": 2,
+    "plainText": "YOU   15:47:25\nJarvis, what is on my schedule today?\nJARVIS   15:47:25\nYou have a design review at 15:30 and a call with the studio at 17:00.",
+    "styleSheet": "\n            QTextEdit {\n                background: transparent;\n                color: #f2ead6;\n                border: none;\n                selection-background-color: #26241f;\n            }\n        \n        QScrollBar:vertical { background: transparent; width: 6px; border: none; margin: 2px 0; }\n        QScrollBar::handle:vertical { background: #8a6d3b; min-height: 20px; }\n        QScrollBar::handle:vertical:hover { background: #a89a78; }\n        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; border: none; }\n        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }\n        QScrollBar:horizontal { height: 0; }",
+    "labelFont": {
+      "requestedFamilies": [
+        "Bahnschrift",
+        "Arial Narrow",
+        "Segoe UI",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Noto Sans",
+        "DejaVu Sans"
+      ],
+      "resolvedFamily": "Bahnschrift",
+      "pixelSize": 10,
+      "pointSize": -1.0,
+      "weight": 600,
+      "italic": false,
+      "letterSpacingPx": 1.59
+    },
+    "timestampFont": {
+      "requestedFamilies": [
+        "Cascadia Mono",
+        "Consolas",
+        "SF Mono",
+        "Menlo",
+        "DejaVu Sans Mono",
+        "Courier New"
+      ],
+      "resolvedFamily": "Consolas",
+      "pixelSize": 9,
+      "pointSize": -1.0,
+      "weight": 400,
+      "italic": false,
+      "letterSpacingPx": 0.0
+    },
+    "emptyLabel": {
+      "text": "The conversation will appear here.",
+      "geometry": {
+        "x": 157,
+        "y": 503,
+        "w": 494,
+        "h": 74
+      },
+      "font": {
+        "requestedFamilies": [
+          "Georgia",
+          "Times New Roman",
+          "DejaVu Serif"
+        ],
+        "resolvedFamily": "Georgia",
+        "pixelSize": 15,
+        "pointSize": 11.0,
+        "weight": 400,
+        "italic": true,
+        "letterSpacingPx": 0.0
+      },
+      "visible": false,
+      "colour": "#8b8474"
+    }
+  },
+  "inputFrame": {
+    "class": "CommandFrame",
+    "geometry": {
+      "x": 147,
+      "y": 581,
+      "w": 514,
+      "h": 40
+    },
+    "fixedHeightPx": 40,
+    "chamferCutPx": 8
+  },
+  "input": {
+    "class": "QLineEdit",
+    "geometry": {
+      "x": 171,
+      "y": 592,
+      "w": 448,
+      "h": 17
+    },
+    "font": {
+      "requestedFamilies": [
+        "Bahnschrift",
+        "Arial Narrow",
+        "Segoe UI",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Noto Sans",
+        "DejaVu Sans"
+      ],
+      "resolvedFamily": "Bahnschrift",
+      "pixelSize": 14,
+      "pointSize": -1.0,
+      "weight": 400,
+      "italic": false,
+      "letterSpacingPx": 0.0
+    },
+    "placeholder": "Type a command or question…",
+    "text": "What is on my schedule today?",
+    "styleSheet": "\n            QLineEdit {\n                background: transparent; color: #faf5e9;\n                border: none; padding: 0;\n                selection-background-color: #26241f;\n            }\n        "
+  },
+  "prompt": {
+    "text": "›",
+    "font": {
+      "requestedFamilies": [
+        "Bahnschrift",
+        "Arial Narrow",
+        "Segoe UI",
+        "SF Pro Display",
+        "Helvetica Neue",
+        "Noto Sans",
+        "DejaVu Sans"
+      ],
+      "resolvedFamily": "Bahnschrift",
+      "pixelSize": 20,
+      "pointSize": -1.0,
+      "weight": 300,
+      "italic": false,
+      "letterSpacingPx": 0.0
+    },
+    "colour": "#ece3cb"
+  },
+  "send": {
+    "class": "IconButton",
+    "geometry": {
+      "x": 625,
+      "y": 585,
+      "w": 32,
+      "h": 32
+    },
+    "sizePx": [
+      32,
+      32
+    ]
+  }
+}

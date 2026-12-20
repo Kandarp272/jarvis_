@@ -29,8 +29,12 @@ import math
 import random
 
 import numpy as np
+try:
+    import cv2 as _cv2
+except Exception:
+    _cv2 = None
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QRadialGradient
+from PyQt6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPolygonF, QRadialGradient
 
 from core.avatar_mesh import JAW_MAX, JAW_PIVOT, get_head_mesh
 
@@ -150,7 +154,12 @@ class HoloAvatar:
         self.SPAN = mesh["span"][0] - mesh["span"][1]
 
         self._lut_cache: list = []
+        self._lut_rgb: list[tuple[int, int, int]] = []
         self._lut_key = None
+        self._cv_buf: np.ndarray | None = None
+        self._aura_pm: QPixmap | None = None
+        self._aura_key = None
+        self._tri_poly = QPolygonF([QPointF(), QPointF(), QPointF()])
 
         n = self._v0.shape[0]
         self._v = np.empty((n, 3), dtype=np.float32)
@@ -477,6 +486,38 @@ class HoloAvatar:
             self._lut_key = key
         return self._lut_cache
 
+    def _aura(self, ar: int, primary: QColor, bg: QColor, amp: float):
+        """Cached opaque radial aura pixmap pre-blended onto `bg` (avoids ~30 ms/frame gradient)."""
+        from PyQt6.QtGui import QPixmap
+        amp_q = int(round(max(0.0, min(1.0, amp)) * 16.0))
+        key = (ar, primary.rgb(), bg.rgb(), amp_q)
+        if self._aura_key != key or self._aura_pm is None:
+            size = max(2, ar * 2)
+            pm = QPixmap(size, size)
+            pm.fill(bg)
+            ap = QPainter(pm)
+            if ap.isActive():
+                ap.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                light = bg.lightness() > 140
+                a_f = amp_q / 16.0
+                if light:
+                    a0 = 12.0 + 24.0 * a_f
+                    a1 = 5.0 + 10.0 * a_f
+                else:
+                    a0 = 26.0 + 54.0 * a_f
+                    a1 = 12.0 + 26.0 * a_f
+                grad = QRadialGradient(ar, ar, ar)
+                grad.setColorAt(0.00, _c(primary, a0))
+                grad.setColorAt(0.42, _c(primary, a1))
+                grad.setColorAt(1.00, _c(primary, 0.0))
+                ap.setPen(Qt.PenStyle.NoPen)
+                ap.setBrush(QBrush(grad))
+                ap.drawRect(0, 0, size, size)
+                ap.end()
+            self._aura_pm = pm
+            self._aura_key = key
+        return self._aura_pm
+
     def paint(self, p: QPainter, cx: float, cy: float, r: float,
               primary: QColor, accent: QColor, bg: QColor | None = None) -> None:
         """Draw the avatar with its head centre at (cx, cy).
@@ -490,14 +531,14 @@ class HoloAvatar:
         verts, norms = self._pose()
 
         # ── aura ────────────────────────────────────────────────────────────
-        ar = r * 1.95
-        grad = QRadialGradient(cx, cy, ar)
-        grad.setColorAt(0.00, _c(primary, 34 + 66 * amp))
-        grad.setColorAt(0.38, _c(primary, 20 + 40 * amp))
-        grad.setColorAt(1.00, _c(primary, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(grad))
-        p.drawEllipse(QRectF(cx - ar, cy - ar, ar * 2, ar * 2))
+        # Fade the halo fully inside the stage, including the compact layout.
+        # Cached as an opaque pixmap to eliminate per-frame gradient raster cost.
+        bounds = p.window()
+        ar = max(1, int(min(r * 1.85, cx - bounds.left(), bounds.right() - cx,
+                            cy - bounds.top(), bounds.bottom() - cy)))
+        if ar > 4:
+            p.drawPixmap(int(round(cx - ar)), int(round(cy - ar)),
+                         self._aura(ar, primary, bg, amp))
 
         # ── project ─────────────────────────────────────────────────────────
         w = _CAM_D - verts[:, 2]
@@ -506,10 +547,130 @@ class HoloAvatar:
         xs = cx + verts[:, 0] * k
         ys = cy - verts[:, 1] * k
 
-        if self.shaded:
-            self._paint_surface(p, xs, ys, norms, verts, primary, bg, amp)
-        self._paint_wire(p, xs, ys, norms, verts, primary, bg, amp)
+        # Check if we can render surface + wireframe in one C++ OpenCV pass
+        # (typically ~6-10x faster than Python per-triangle QPainter calls).
+        if _cv2 is not None:
+            self._paint_mesh_cv(p, xs, ys, norms, verts, primary, bg, amp)
+        else:
+            if self.shaded:
+                self._paint_surface(p, xs, ys, norms, verts, primary, bg, amp)
+            self._paint_wire(p, xs, ys, norms, verts, primary, bg, amp)
         self._paint_features(p, xs, ys, norms, r, primary, accent, bg, amp)
+
+    def _lut_bgra_tuples(self, bg: QColor, primary: QColor) -> list[tuple[int, int, int, int]]:
+        key = (bg.rgb(), primary.rgb())
+        if key != self._lut_key or not self._lut_rgb:
+            brushes = self._lut(bg, primary)
+            # Little-endian QImage.Format_ARGB32_Premultiplied stores B, G, R, A bytes.
+            self._lut_rgb = [
+                (b.color().blue(), b.color().green(), b.color().red(), 255)
+                for b in brushes
+            ]
+        return self._lut_rgb
+
+    def _paint_mesh_cv(self, p: QPainter, xs, ys, norms, verts,
+                       primary: QColor, bg: QColor, amp: float) -> None:
+        """Render shaded surface facets + antialiased wireframe into a premultiplied BGRA buffer."""
+        if xs.size == 0:
+            return
+        bounds = p.window()
+        x0 = max(bounds.left(), int(math.floor(float(xs.min()))) - 3)
+        y0 = max(bounds.top(), int(math.floor(float(ys.min()))) - 3)
+        x1 = min(bounds.right() + 1, int(math.ceil(float(xs.max()))) + 4)
+        y1 = min(bounds.bottom() + 1, int(math.ceil(float(ys.max()))) + 4)
+        w = x1 - x0
+        h = y1 - y0
+        if w <= 2 or h <= 2:
+            return
+
+        buf = self._cv_buf
+        if buf is None or buf.shape[0] != h or buf.shape[1] != w or buf.shape[2] != 4:
+            buf = np.zeros((h, w, 4), dtype=np.uint8)
+            self._cv_buf = buf
+        else:
+            buf.fill(0)
+
+        lx = xs - x0
+        ly = ys - y0
+
+        if self.shaded:
+            a, b, c = self._fa, self._fb, self._fc
+            fn = np.cross(verts[b] - verts[a], verts[c] - verts[a])
+            fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
+            ref = norms[a] + norms[b] + norms[c]
+            fn *= np.sign((fn * ref).sum(1))[:, None]
+            nz = fn[:, 2]
+            area = np.abs((lx[b] - lx[a]) * (ly[c] - ly[a])
+                          - (lx[c] - lx[a]) * (ly[b] - ly[a]))
+            vis = np.flatnonzero((nz > 0.015) & (area > 3.0))
+            if vis.size > 0:
+                fn = fn[vis]
+                nz = nz[vis]
+                fres = np.clip(1.0 - nz, 0.0, 2.0) ** 1.7
+                lam = np.clip(fn[:, 0] * -0.55 + fn[:, 1] * 0.50 + nz * 0.52, 0.0, 1.0)
+                bright = 0.26 + 0.20 * fres + 0.66 * lam ** 1.05
+                bright *= (self._fade[a][vis] + self._fade[b][vis] + self._fade[c][vis]) / 3.0
+                bright *= 0.88 + 0.24 * amp
+                idx = np.clip((bright * _LUT_N).astype(np.int32), 0, _LUT_N - 1)
+                fz = (verts[a, 2][vis] + verts[b, 2][vis] + verts[c, 2][vis]) * (1.0 / 3.0)
+                order = np.argsort(self._fgroup[vis] * 1000.0 + fz, kind="stable")
+                lut = self._lut_bgra_tuples(bg, primary)
+                pts = np.empty((vis.size, 3, 2), dtype=np.int32)
+                pts[:, 0, 0] = np.rint(lx[a][vis]).astype(np.int32)
+                pts[:, 0, 1] = np.rint(ly[a][vis]).astype(np.int32)
+                pts[:, 1, 0] = np.rint(lx[b][vis]).astype(np.int32)
+                pts[:, 1, 1] = np.rint(ly[b][vis]).astype(np.int32)
+                pts[:, 2, 0] = np.rint(lx[c][vis]).astype(np.int32)
+                pts[:, 2, 1] = np.rint(ly[c][vis]).astype(np.int32)
+                pts_ord = pts[order]
+                sh_ord = idx[order].tolist()
+                fill_tri = _cv2.fillConvexPoly
+                line_type = _cv2.LINE_8
+                for tri_pts, sh in zip(pts_ord, sh_ord):
+                    fill_tri(buf, tri_pts, lut[sh], line_type)
+
+        # Antialiased wireframe overlay batched per opacity bucket via cv2.polylines.
+        nz_v = norms[:, 2]
+        fres_v = np.abs(1.0 - np.abs(nz_v)) ** 1.5
+        if self.shaded:
+            front = nz_v > -0.05
+            va = np.where(front, 0.10 + 0.42 * fres_v, 0.0)
+            va += 0.30 * np.exp(-((verts[:, 1] - self._scan) / 0.13) ** 2) * front
+        else:
+            va = np.where(nz_v < 0.0, 0.13 + 0.26 * fres_v, 0.28 + 0.72 * fres_v)
+            va += 0.42 * np.exp(-((verts[:, 1] - self._scan) / 0.13) ** 2)
+        va *= self._fade * (0.80 + 0.45 * amp)
+        ea = 0.5 * (va[self._e0] + va[self._e1])
+        keep = np.flatnonzero(ea > _MIN_ALPHA)
+        if keep.size > 0:
+            bucket = np.clip((ea[keep] * _BUCKETS).astype(np.int32), 0, _BUCKETS - 1)
+            order = np.argsort(bucket, kind="stable")
+            keep = keep[order]
+            bounds_b = np.searchsorted(bucket[order], np.arange(_BUCKETS + 1))
+            e0, e1 = self._e0[keep], self._e1[keep]
+            segs = np.empty((keep.size, 2, 2), dtype=np.int32)
+            segs[:, 0, 0] = np.rint(lx[e0] * 16.0).astype(np.int32)
+            segs[:, 0, 1] = np.rint(ly[e0] * 16.0).astype(np.int32)
+            segs[:, 1, 0] = np.rint(lx[e1] * 16.0).astype(np.int32)
+            segs[:, 1, 1] = np.rint(ly[e1] * 16.0).astype(np.int32)
+            skin = _blend(bg, primary, 132) if self.shaded else bg
+            polylines = _cv2.polylines
+            aa = _cv2.LINE_AA
+            for bi in range(_BUCKETS):
+                lo, hi = int(bounds_b[bi]), int(bounds_b[bi + 1])
+                if hi <= lo:
+                    continue
+                alpha_v = 255.0 * min(1.0, (bi + 0.5) / _BUCKETS)
+                if self.shaded:
+                    col_q = _blend(skin, primary, alpha_v * 0.75)
+                    col_bgra = (col_q.blue(), col_q.green(), col_q.red(), 255)
+                else:
+                    af = alpha_v / 255.0
+                    col_bgra = (int(primary.blue() * af), int(primary.green() * af), int(primary.red() * af), int(round(alpha_v)))
+                polylines(buf, list(segs[lo:hi]), False, col_bgra, 1, aa, 4)
+
+        img = QImage(buf.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        p.drawImage(x0, y0, img)
 
     def _paint_surface(self, p: QPainter, xs, ys, norms, verts,
                        primary: QColor, bg: QColor, amp: float) -> None:
@@ -569,10 +730,15 @@ class HoloAvatar:
         # the antialiased wireframe drawn afterwards covers the outline.
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setPen(Qt.PenStyle.NoPen)
+        tri = self._tri_poly
+        replace = tri.replace
+        draw_poly = p.drawConvexPolygon
         for q, sh in zip(tris, shade):
+            replace(0, QPointF(q[0], q[1]))
+            replace(1, QPointF(q[2], q[3]))
+            replace(2, QPointF(q[4], q[5]))
             p.setBrush(lut[sh])
-            p.drawPolygon(QPolygonF([QPointF(q[0], q[1]), QPointF(q[2], q[3]),
-                                     QPointF(q[4], q[5])]))
+            draw_poly(tri)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
     def _paint_wire(self, p: QPainter, xs, ys, norms, verts,

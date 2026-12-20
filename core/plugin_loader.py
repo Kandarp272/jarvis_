@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.approval import normalize_tier as _normalize_approval
 from memory.config_manager import get_plugin_enabled, get_plugin_config
 
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
@@ -69,6 +70,10 @@ class PluginRecord:
     #          is in force. Nothing is deleted: Gemini still gets the full text.
     tier: Optional[str] = None
     brief: Optional[str] = None
+    # core/approval.py risk tier ("read"/"reversible"/"irreversible") when the
+    # PLUGIN dict declared one under "approval"; None = use the default.
+    # Not the budget tier above — the two are unrelated.
+    approval: Optional[str] = None
     # The plugin does something JARVIS already does itself (e.g. Torvis's
     # dev_agent): not loaded, and not a fault either.
     builtin: bool = False
@@ -105,6 +110,8 @@ class PluginRegistry:
                     decl["tier"] = rec.tier
                 if rec.brief:
                     decl["brief"] = rec.brief
+                if rec.approval:
+                    decl["approval"] = rec.approval
                 decls.append(decl)
         return decls
 
@@ -115,6 +122,11 @@ class PluginRegistry:
         """How this plugin's result should re-enter the conversation, if it said."""
         rec = self._plugins.get(name)
         return rec.scheduling if rec else None
+
+    def approval(self, name: str) -> Optional[str]:
+        """Declared core/approval.py risk tier for this plugin, if it said."""
+        rec = self._plugins.get(name)
+        return rec.approval if rec else None
 
     # -- called by main.py from _execute_tool's else branch --
     def run(self, name: str, parameters: dict, player=None, session_memory=None) -> str:
@@ -225,7 +237,8 @@ def _validate(module, filename: str) -> PluginRecord:
                          behavior=_opt_upper(plugin_meta.get("behavior"), _BEHAVIORS),
                          scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING),
                          tier=_opt_tier(plugin_meta.get("tier")),
-                         brief=_opt_text(plugin_meta.get("brief")))
+                         brief=_opt_text(plugin_meta.get("brief")),
+                         approval=_normalize_approval(plugin_meta.get("approval")))
 
 
 # The app's own top-level packages. Named explicitly rather than only probed on
@@ -338,7 +351,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
 
             if rec.valid and rec.name in core_tool_names:
                 rec = PluginRecord(name=rec.name, file=path.name, builtin=True,
-                                    error=f"'{rec.name}' is built into JARVIS already — "
+                                    error=f"'{rec.name}' is built into Veridic 1.0 already — "
                                           f"the plugin file is not needed.")
             elif rec.valid and rec.name in valid:
                 other = valid[rec.name].file

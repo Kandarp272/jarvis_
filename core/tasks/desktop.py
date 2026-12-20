@@ -87,7 +87,9 @@ def _notify(event: str, task: dict | None, text: str) -> None:
         body = f"{title}\n\n{(task.get('result') or '').strip()}"
         if report:
             body += f"\n\n— Full report: {report}"
-        _call("show_content", "BACKGROUND TASK", body[:4000])
+        # announce=True: a finished task is an unprompted delivery and lights a
+        # notice-board row until acknowledged.
+        _call("show_content", "BACKGROUND TASK", body[:4000], True)
         if deliver == "voice":
             from core import outcome
             _call("request_say",

@@ -1,5 +1,5 @@
 """
-Screen & webcam capture for JARVIS vision.
+Screen & webcam capture for Veridic 1.0 vision.
 
 Provides the two capture entry points main.py uses — `_capture_screen()` and
 `_capture_camera()` — plus their helpers (compression, camera auto-detection,
@@ -15,15 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
-from core.lazyimport import LazyModule, installed
-
-# OpenCV is 224 ms and is only ever touched by the webcam path — see
-# core/lazyimport.py. Screen capture, which is what this action does on almost
-# every call, never reaches it. numpy above stays eager: main.py already
-# imports it for audio, so it is in memory before this file is read.
-_CV2 = installed("cv2")
-
-cv2 = LazyModule("cv2")
+try:
+    import cv2
+    _CV2 = True
+except ImportError:
+    _CV2 = False
 
 try:
     import mss

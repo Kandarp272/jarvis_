@@ -54,18 +54,27 @@ from gui.theme import (
     _read_full_config,
     apply_ui_accent,
     current_palette,
+    qcol,
     retheme_all_widgets,
+    rgba_css,
 )
+from gui.workspace import (
+    CommandPalette, ComposerFrame, ComposerInput, FluidSplitter, ModeSwitch, ModernPanel,
+    PillActionButton, SettingsDialog, Sidebar, VoiceControlDock, action,
+)
+from gui.theme import set_appearance
 from gui.metrics import (
     _metrics,
 )
 from gui.hud import (
     HudCanvas,
+    StageWell,
 )
 from gui.widgets import (
+    ChatLogWidget,
     FileDropZone,
-    LogWidget,
     MetricBar,
+    SystemLogWidget,
     _CameraPreview,
     _FILE_ICONS,
     _file_category,
@@ -88,19 +97,37 @@ from gui.providers_panel import (
 
 from PyQt6.QtWidgets import QGridLayout
 
-from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css
+from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css, serif_font, with_alpha
 from gui.look import LOOK, AppearanceOverlay, Dock, DockButton, HudRoot, connector
+from gui.notice_board import NoticeBoard
 from gui.overlays import _framed as _hud_framed
 _hud_framed(AppearanceOverlay)
 from gui.widgets import (AppTiles, ArcLogo, CommandFrame, DataRow, HeaderBar,
-                         HoloPanel, IconButton, PanelText, RingGauge, RoutineRow, Sparkline,
-                         StateChip, StatusStrip, TaskRow)
+                         HoloPanel, IconButton, NoticeBellButton, PanelText, RingGauge,
+                         RoutineRow, Sparkline, StatusPill, StatusStrip, TaskRow, paint_icon)
+
+
+class _LogRouter:
+    """Thin dispatcher: every log line goes out on MainWindow._log_sig."""
+
+    def __init__(self, sig):
+        self._sig = sig
+        self._ai_name_lc = "veridic 1.0"
+
+    def append_log(self, text: str) -> None:
+        try:
+            self._sig.emit(str(text or ""))
+        except RuntimeError:
+            pass
 
 
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _mute_sig       = pyqtSignal(bool)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
+    _notice_sig     = pyqtSignal(str, str, str)  # (title, text, kind) — notice board
+    _caption_sig    = pyqtSignal(str)        # spoken-words caption under the avatar
     _codejob_sig    = pyqtSignal(object)     # dev_agent job state — live coding panel
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
@@ -121,6 +148,9 @@ class MainWindow(QMainWindow):
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
+    _attendance_sig = pyqtSignal(object)     # classroom attendance snapshot (thread-safe)
+    _sensors_sig    = pyqtSignal(object)     # active sensors snapshot from core.sensors
+    _board_action_sig = pyqtSignal(str, object)  # thread-safe Smart Blackboard commands
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -131,20 +161,24 @@ class MainWindow(QMainWindow):
         self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
         _display = self._assistant_name.upper()
 
+        self._mode = "assistant"
+        self._user_name = str(_cfg.get("user_name") or "").strip()
+        self._history = []
+        self._saved_float_position = _cfg.get("floating_position")
+        self.on_new_conversation = None
+        set_appearance(LOOK.get("appearance", "dark"))
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
         if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
             apply_ui_accent(_ui_color)
 
-        self.setWindowTitle(f"{_display} — {APP_VERSION}")
+        self.setWindowTitle(APP_VERSION if _display == APP_VERSION else f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
 
         screen = QApplication.primaryScreen().availableGeometry()
-        self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
-        )
+        self.resize(min(screen.width(), _DEFAULT_W), min(screen.height(), _DEFAULT_H))
+        self.move(screen.center() - self.rect().center())
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
@@ -160,6 +194,9 @@ class MainWindow(QMainWindow):
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
         self._muted            = False
+        # Thin log dispatcher: all log lines travel on _log_sig to both the
+        # conversation and system-log views (and nothing recurses).
+        self._log = _LogRouter(self._log_sig)
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
@@ -172,14 +209,33 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(self._build_header())
+        header = self._build_header()
 
         body = QHBoxLayout()
-        body.setContentsMargins(10, 10, 10, 10)
-        body.setSpacing(10)
+        body.setContentsMargins(12, 12, 12, 12)
+        body.setSpacing(0)
+        self._main_split = FluidSplitter(Qt.Orientation.Horizontal, handle_width=12)
+        _saved_pw = (_read_full_config().get("pane_widths") or {})
+        self._pane_widths = {
+            "sidebar": max(184, min(420, int(_saved_pw.get("sidebar", 248) or 248))),
+            "chat": max(260, min(720, int(_saved_pw.get("chat", 400) or 400))),
+            "utility": max(240, min(580, int(_saved_pw.get("utility", 320) or 320))),
+        }
+        self._pane_save_tmr = QTimer(self)
+        self._pane_save_tmr.setSingleShot(True)
+        self._pane_save_tmr.setInterval(400)
+        self._pane_save_tmr.timeout.connect(self._persist_pane_widths)
+        self._chat_was_shown = False
 
+        # Playbill shell: a resizable nav rail leads the window. The panels are built
+        # here and move into the right-rail page stack (built below).
         self._left_panel = self._build_left_panel()
-        body.addWidget(self._left_panel, stretch=0)
+        self._left_panel.hide()
+        self._nav_rail = Sidebar(self._assistant_name, self._user_name,
+                                 getattr(self, "_engine_label", "Gemini Live"))
+        self._nav_rail.set_expanded_width(self._pane_widths["sidebar"])
+        self._nav_rail.destination.connect(self._on_nav)
+        self._main_split.addWidget(self._nav_rail)
 
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(face_path, _display)
@@ -189,28 +245,18 @@ class MainWindow(QMainWindow):
 
         # Live camera container — replaces HUD when camera stream is active
         _cam_cont = QWidget()
-        _cam_cont.setStyleSheet("background: #000308;")
+        _cam_cont.setStyleSheet(f"background: {C.PANEL}; border-radius: 22px;")
         _cam_v = QVBoxLayout(_cam_cont)
-        _cam_v.setContentsMargins(0, 0, 0, 0)
-        _cam_v.setSpacing(0)
+        _cam_v.setContentsMargins(12, 8, 12, 12)
+        _cam_v.setSpacing(6)
         _cam_hdr = QHBoxLayout()
-        _cam_hdr.setContentsMargins(8, 5, 8, 5)
-        _cam_title = QLabel("◈  CAMERA FEED")
-        _cam_title.setFont(hud_font(8, QFont.Weight.Bold))
-        _cam_title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        _cam_hdr.setContentsMargins(4, 2, 4, 2)
+        _cam_title = QLabel("Camera feed")
+        _cam_title.setFont(px_font(13, QFont.Weight.DemiBold))
+        _cam_title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         _cam_hdr.addWidget(_cam_title)
         _cam_hdr.addStretch()
-        _cam_x = QPushButton("✕  CLOSE")
-        _cam_x.setFont(hud_font(8, QFont.Weight.Bold))
-        _cam_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        _cam_x.setStyleSheet(f"""
-            QPushButton {{
-                color: {C.TEXT_DIM}; background: transparent;
-                border: none; padding: 2px 6px;
-            }}
-            QPushButton:hover {{ color: {C.PRI}; }}
-        """)
-        _cam_x.clicked.connect(self.stop_camera_stream)
+        _cam_x = PillActionButton("Close", self.stop_camera_stream, icon="close", height=28, ghost=True)
         _cam_hdr.addWidget(_cam_x)
         _cam_v.addLayout(_cam_hdr)
         self._cam_live_lbl = QLabel()
@@ -222,52 +268,27 @@ class MainWindow(QMainWindow):
         _cam_v.addWidget(self._cam_live_lbl, stretch=1)
 
         # ── Video surface ────────────────────────────────────────────────
-        # Built exactly like the camera page above and stacked beside it,
-        # because it is the same idea: something takes the centre of the HUD
-        # for a while and then gives it back. Sharing the stack rather than
-        # inventing a second mechanism means the avatar, the camera and a video
-        # can never be on screen at once.
         self._video_split = False        # is the sound a separate stream?
         self._video_auto_muted = False   # did JARVIS close the mic, or the user?
-        # A plain flag rather than reading the widget. video_is_playing() is
-        # called from plugin threads, and reading a widget's state from one is
-        # not something to rely on; an attribute is.
         self._video_on = False
         self._video_cont = QWidget()
-        self._video_cont.setStyleSheet(f"background: {C.BG};")
+        self._video_cont.setStyleSheet(f"background: {C.PANEL}; border-radius: 22px;")
         _vid_v = QVBoxLayout(self._video_cont)
-        _vid_v.setContentsMargins(8, 6, 8, 8)
-        _vid_v.setSpacing(4)
+        _vid_v.setContentsMargins(12, 8, 12, 12)
+        _vid_v.setSpacing(6)
 
         _vid_hdr = QHBoxLayout()
-        self._video_title = QLabel("▶  VIDEO")
-        self._video_title.setFont(hud_font(9, QFont.Weight.Bold))
-        self._video_title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        self._video_title = QLabel("Video")
+        self._video_title.setFont(px_font(13, QFont.Weight.DemiBold))
+        self._video_title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         _vid_hdr.addWidget(self._video_title)
         _vid_hdr.addStretch()
 
-        def _vid_btn(text: str) -> QPushButton:
-            b = QPushButton(text)
-            b.setFont(hud_font(8, QFont.Weight.Bold))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(f"""
-                QPushButton {{
-                    color: {C.TEXT_DIM}; background: transparent;
-                    border: none; padding: 2px 6px;
-                }}
-                QPushButton:hover {{ color: {C.PRI}; }}
-            """)
-            return b
-
-        # Muted is the default and the button says so, because a soundtrack
-        # talking over JARVIS is the one way this feature could make the
-        # assistant worse rather than better.
-        self._video_mute_btn = _vid_btn("🔇  SOUND OFF")
-        self._video_mute_btn.clicked.connect(self._toggle_video_mute)
+        self._video_mute_btn = PillActionButton("Sound off", self._toggle_video_mute,
+                                                icon="volume_off", height=28, ghost=True)
         _vid_hdr.addWidget(self._video_mute_btn)
 
-        _vid_x = _vid_btn("✕  CLOSE")
-        _vid_x.clicked.connect(self.stop_video)
+        _vid_x = PillActionButton("Close", self.stop_video, icon="close", height=28, ghost=True)
         _vid_hdr.addWidget(_vid_x)
         _vid_v.addLayout(_vid_hdr)
 
@@ -357,13 +378,26 @@ class MainWindow(QMainWindow):
         self._hud_cam_stack.addWidget(_cam_cont)
         self._hud_cam_stack.addWidget(self._video_cont)
 
+        # Playbill stage well: flat matte C.BG with a brass hairline frame.
+        self._stage_well = StageWell()
+        self._stage_well.add_stage(self._hud_cam_stack)
+        # One status pill under the avatar replaces the header badge and the
+        # old right-panel mic button; click toggles the existing mic handler.
+        self._status_pill = StatusPill()
+        self._state_chip = self._status_pill
+        self._status_pill.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._status_pill.setToolTip("Mute or unmute the microphone  [F4]")
+        self._status_pill.setAccessibleName("Microphone status and mute")
+        self._status_pill.clicked.connect(self._toggle_mute)
+        self._stage_well.add_bottom(self._status_pill)
+
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setHandleWidth(10)
         self._center_split.setStyleSheet(f"""
             QSplitter::handle {{ background: transparent; }}
             QSplitter::handle:hover {{ background: {C.PRI_GHO}; }}
         """)
-        self._center_split.addWidget(self._hud_cam_stack)
+        self._center_split.addWidget(self._stage_well)
         self._center_split.addWidget(self._content_panel)
         self._center_split.addWidget(self._quiz_panel)
         self._center_split.setStretchFactor(0, 3)
@@ -371,27 +405,170 @@ class MainWindow(QMainWindow):
         self._center_split.setCollapsible(0, False)
         self._center_split.splitterMoved.connect(lambda *_a: self._update_connectors())
         self._hud_cam_stack.currentChanged.connect(lambda *_a: self._update_connectors())
-        body.addWidget(self._center_split, stretch=5)
+        # Centre column: full-width minimal top bar above [Avatar-first stage | collapsible Chat drawer].
+        self._chat_open = False
+        self._chat_unread = 0
+        self._center_col = QWidget()
+        self._center_col.setStyleSheet("background: transparent;")
+        _top_cc = QVBoxLayout(self._center_col)
+        _top_cc.setContentsMargins(0, 0, 0, 0)
+        _top_cc.setSpacing(0)
+        _hdr_wrap = QWidget()
+        _hdr_wrap.setStyleSheet("background: transparent;")
+        _hw_lay = QHBoxLayout(_hdr_wrap)
+        _hw_lay.setContentsMargins(8, 0, 4, 4)
+        _hw_lay.setSpacing(0)
+        _hw_lay.addWidget(header)
+        _top_cc.addWidget(_hdr_wrap, stretch=0)
+
+        self._stage_split = FluidSplitter(Qt.Orientation.Horizontal, handle_width=12)
+        _top_cc.addWidget(self._stage_split, stretch=1)
+
+        self._stage_col = QWidget()
+        self._stage_col.setMinimumWidth(280)
+        self._stage_col.setStyleSheet("background: transparent;")
+        _cc = QVBoxLayout(self._stage_col)
+        _cc.setContentsMargins(4, 0, 4, 2)
+        _cc.setSpacing(6)
+        # Active screen/camera sensor indicator pill (restrained minimalist bar).
+        self._sensor_bar = QFrame()
+        self._sensor_bar.setObjectName("SensorBar")
+        self._sensor_bar.setStyleSheet(
+            f"#SensorBar {{ background: {C.PANEL2}; border: 1px solid {C.RED};"
+            " border-radius: 18px; }"
+        )
+        _sb_lay = QHBoxLayout(self._sensor_bar)
+        _sb_lay.setContentsMargins(14, 6, 10, 6)
+        _sb_lay.setSpacing(10)
+        self._sensor_dot = QLabel("●")
+        self._sensor_dot.setFont(px_font(10))
+        self._sensor_dot.setStyleSheet(f"color: {C.RED}; background: transparent; border: none;")
+        _sb_lay.addWidget(self._sensor_dot)
+        self._sensor_lbl = QLabel("Screen capture active")
+        self._sensor_lbl.setFont(px_font(13, QFont.Weight.Medium))
+        self._sensor_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+        _sb_lay.addWidget(self._sensor_lbl)
+        _sb_lay.addStretch()
+        self._sensor_stop_btn = QPushButton("Stop sharing")
+        self._sensor_stop_btn.setFixedHeight(26)
+        self._sensor_stop_btn.setFont(px_font(12, QFont.Weight.Medium))
+        self._sensor_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sensor_stop_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._sensor_stop_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {C.RED};"
+            f" border: 1px solid {C.RED}; border-radius: 12px; padding: 0 10px; }}"
+            f"QPushButton:hover {{ background: {C.RED}; color: {C.BG}; }}"
+        )
+        self._sensor_stop_btn.clicked.connect(self._stop_active_screen_task)
+        _sb_lay.addWidget(self._sensor_stop_btn)
+        self._sensor_bar.hide()
+
+        _cc.addWidget(self._sensor_bar, stretch=0)
+        # Smart Interactive Teaching Blackboard (separate tab/mode, lazy-visible).
+        from gui.blackboard import SmartBlackboard
+        self._board = SmartBlackboard()
+        self._board.lesson_saved.connect(self._on_board_saved)
+        self._board.ask_ai_requested.connect(self._on_board_ask_ai)
+        self._board.back_to_avatar.connect(self._toggle_board)
+        self._board.hide()
+        _cc.addWidget(self._board, stretch=1)
+
+        _cc.addWidget(self._center_split, stretch=1)
+        self._home = self._build_home()
+        _cc.addWidget(self._home)
+        self._chat_dock = self._build_chat_dock()
+        self._chat_dock.setMaximumWidth(680)
+        self._chat_dock.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        composer_row = QHBoxLayout()
+        composer_row.addStretch()
+        composer_row.addWidget(self._chat_dock, 100)
+        composer_row.addStretch()
+        _cc.addLayout(composer_row)
+        # Voice / floating control dock (shared single-session controls).
+        self._voice_dock = VoiceControlDock()
+        self._voice_dock.mute_btn.clicked.connect(self._toggle_mute)
+        self._voice_dock.interrupt_btn.clicked.connect(self._do_interrupt)
+        self._voice_dock.camera_btn.clicked.connect(self.start_camera_stream)
+        self._voice_dock.screen_btn.clicked.connect(self._ask_about_screen)
+        self._voice_dock.chat_btn.clicked.connect(self._toggle_voice)
+        self._voice_dock.end_btn.clicked.connect(self._exit_voice_or_float)
+        self._voice_dock.hide()
+        vd_row = QHBoxLayout()
+        vd_row.addStretch()
+        vd_row.addWidget(self._voice_dock)
+        vd_row.addStretch()
+        _cc.addLayout(vd_row)
+        # Optional compact input bar inside floating mode (toggled off by default).
+        self._float_input_bar = QFrame()
+        self._float_input_bar.setObjectName("FloatInputBar")
+        self._float_input_bar.setStyleSheet(
+            f"#FloatInputBar {{ background: {C.BAR_BG}; border: 1px solid {C.BORDER_A};"
+            " border-radius: 20px; }"
+        )
+        fil = QHBoxLayout(self._float_input_bar)
+        fil.setContentsMargins(10, 4, 6, 4)
+        fil.setSpacing(6)
+        self._float_input = QLineEdit()
+        self._float_input.setPlaceholderText("Message...")
+        self._float_input.setFont(px_font(13))
+        self._float_input.setStyleSheet(
+            f"QLineEdit {{ background: transparent; color: {C.TEXT}; border: none; }}")
+        self._float_input.returnPressed.connect(self._send_float)
+        fil.addWidget(self._float_input, 1)
+        fsend = IconButton("send", 28, radius=14, filled=True)
+        fsend.setToolTip("Send")
+        fsend.clicked.connect(self._send_float)
+        fil.addWidget(fsend)
+        self._float_input_bar.hide()
+        _cc.addWidget(self._float_input_bar)
+        self._stage_split.addWidget(self._stage_col)
+        self._stage_split.setStretchFactor(0, 1)
+
+        self._main_split.addWidget(self._center_col)
+        self._main_split.setStretchFactor(1, 1)
 
         self._right_panel = self._build_right_panel()
-        body.addWidget(self._right_panel, stretch=0)
+        self._main_split.addWidget(self._right_panel)
+        self._main_split.setStretchFactor(2, 0)
+        # Collapsible, drag-resizable right-side chat drawer (built after _right_panel
+        # creates self._chat, placed inside _center_col so existing ancestry contracts hold).
+        self._transcript = self._build_chat_drawer()
+        self._stage_split.addWidget(self._transcript)
+        self._stage_split.setStretchFactor(1, 0)
+        self._transcript.hide()
+        self._main_split.setSizes([self._pane_widths["sidebar"], max(520, self.width() - self._pane_widths["sidebar"]), 0])
+        self._main_split.splitterMoved.connect(self._on_main_split_moved)
+        self._stage_split.splitterMoved.connect(self._on_stage_split_moved)
+        body.addWidget(self._main_split, stretch=1)
+        self._hud_cam_stack.currentChanged.connect(lambda _: self._refresh_workspace())
+        self._right_panel.hide()
+        self._apply_look_modules()
+        self._nav_rail.set_selected("chat")
+        self._refresh_workspace()
 
         root.addLayout(body, stretch=1)
-        root.addWidget(self._build_footer())
+        footer = self._build_footer()
+        footer.setParent(central)
+        footer.hide()
 
         # Quick-access drawer (floating overlay, built after central widget layout is done)
         self._quick_drawer = self._build_quick_drawer()
         self._ctrl_drawer = self._build_controls_drawer()
+        self._notice_popover = self._build_notice_popover()
+        if self.hud._avatar is None and self.hud.hud_style == "face":
+            self._show_notice("Face unavailable", "The fallback renderer is active. Check the NumPy installation and restart.", "warning")
         self._warm_wake_state()
         self._update_autostart_btn(self._check_autostart())
         from memory.config_manager import get_brief_enabled as _gbe
         self._update_brief_btn(_gbe())
 
         self._log._ai_name_lc = self._assistant_name.lower()
+        self._chat._ai_name_lc = self._assistant_name.lower()
+        self._sys_log._ai_name_lc = self._assistant_name.lower()
 
         self._clock_tmr = QTimer(self)
         self._clock_tmr.timeout.connect(self._tick_clock)
-        self._clock_tmr.start(1000)
+        self._clock_tmr.start(30000)
         self._tick_clock()
 
         # Metric update timer
@@ -410,9 +587,13 @@ class MainWindow(QMainWindow):
             self._apps_tmr.start(3000)
             QTimer.singleShot(1500, self._poll_apps)
 
-        self._log_sig.connect(self._log.append_log)
+        self._log_sig.connect(self._append_message)
+        self._log_sig.connect(self._sys_log.append_line)
         self._state_sig.connect(self._apply_state)
+        self._mute_sig.connect(self._set_muted)
         self._content_sig.connect(self._show_content)
+        self._notice_sig.connect(self._show_notice)
+        self._caption_sig.connect(self._apply_caption)
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
@@ -426,12 +607,17 @@ class MainWindow(QMainWindow):
         self._video_close_sig.connect(self._on_video_close)
         self._video_mute_sig.connect(self._on_video_mute)
         self._video_seek_sig.connect(self._on_video_seek)
+        self._board_action_sig.connect(self._on_board_action)
         self._video_pause_sig.connect(self._on_video_pause)
         self._clipboard_sig.connect(self._show_clipboard_panel)
         self._wake_dl_sig.connect(self._on_wake_install_done)
         self._quiz_sig.connect(self._show_quiz)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
+        self._attendance_sig.connect(self._show_attendance)
+        self._attendance_overlay = None
+        self._sensors_sig.connect(self._on_sensors_changed)
+        self._subscribe_sensors()
         self._cam_stop = threading.Event()
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
@@ -446,6 +632,7 @@ class MainWindow(QMainWindow):
         # (core/inputlock) - Face Lock until it has seen the owner.
         from gui.lock_screen import LockScreen
         self._lock_screen = LockScreen(self.centralWidget())
+        self._lock_screen.installEventFilter(self)
 
         self._overlay: SetupOverlay | None = None
         self._ready = self._check_config()
@@ -457,10 +644,31 @@ class MainWindow(QMainWindow):
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
-        sc_intr.activated.connect(self._do_interrupt)
+        sc_intr.activated.connect(self._escape)
 
         # Mark 58: the start-up build, and the lines from the panels to the core.
         self._appearance_overlay = None
+        from core.hotkey import qt_sequence
+        used = {QKeySequence(key).toString() for key in ("Escape", "F4", "F11", qt_sequence())}
+        configured = _cfg.get("ui_shortcuts")
+        configured = configured if isinstance(configured, dict) else {}
+        shortcuts = (
+            ("search", "Ctrl+K", self._command_palette), ("sidebar", "Ctrl+B", self._toggle_sidebar),
+            ("chat", "Ctrl+J", self._toggle_chat_drawer),
+            ("board", "Ctrl+Shift+B", self._toggle_board),
+            ("new", "Ctrl+N", self._new_chat), ("settings", "Ctrl+,", self._settings),
+            ("mute", "Ctrl+M", self._toggle_mute), ("float", "Ctrl+Shift+Space", self._toggle_float),
+        )
+        for key, default, callback in shortcuts:
+            chord = str(configured.get(key, default))
+            seq = QKeySequence(chord)
+            if seq.isEmpty() or not seq.toString() or seq.toString() in used:
+                continue
+            used.add(seq.toString())
+            shortcut = QShortcut(seq, self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda call=callback: self._workspace_shortcut(call))
+        QApplication.instance().styleHints().colorSchemeChanged.connect(self._system_theme_changed)
         LOOK.on_change(lambda _k: self._on_look_changed(_k))
         QTimer.singleShot(0, self._update_connectors)
         QTimer.singleShot(250, self._start_boot)
@@ -482,7 +690,8 @@ class MainWindow(QMainWindow):
         if start:
             self._hud_cam_stack.setCurrentIndex(1)
         else:
-            self._hud_cam_stack.setCurrentIndex(0)
+            if self._hud_cam_stack.currentIndex() == 1:
+                self._hud_cam_stack.setCurrentIndex(0)
             self._cam_live_lbl.clear()
 
     def _on_cam_frame(self, data: bytes) -> None:
@@ -498,9 +707,11 @@ class MainWindow(QMainWindow):
                 )
 
     def start_camera_stream(self) -> None:
+        if getattr(self, "_cam_worker", None) and self._cam_worker.is_alive():
+            return
         self._cam_stop.clear()
         self._cam_stream_sig.emit(True)
-        t = threading.Thread(target=self._cam_loop, daemon=True, name="cam-stream")
+        t = self._cam_worker = threading.Thread(target=self._cam_loop, daemon=True, name="cam-stream")
         t.start()
 
     def _cam_loop(self) -> None:
@@ -523,6 +734,8 @@ class MainWindow(QMainWindow):
                 cap = cv2.VideoCapture(0)
             if not cap.isOpened():
                 return
+            from core import sensors
+            sensors.start("desktop_preview", "camera", stop=self.stop_camera_stream)
             # warm-up frames
             for _ in range(5):
                 cap.read()
@@ -535,6 +748,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[Camera] Stream error: {e}")
         finally:
+            from core import sensors
+            sensors.stop("desktop_preview")
             self._cam_stream_sig.emit(False)
 
     def stop_camera_stream(self) -> None:
@@ -736,7 +951,9 @@ class MainWindow(QMainWindow):
     def _sync_video_mute_btn(self) -> None:
         out = self._video_sound_out if self._video_split else self._video_audio
         muted = bool(out and out.isMuted())
-        self._video_mute_btn.setText("🔇  SOUND OFF" if muted else "🔊  SOUND ON")
+        self._video_mute_btn.setText("Sound off" if muted else "Sound on")
+        if hasattr(self._video_mute_btn, "set_icon"):
+            self._video_mute_btn.set_icon("volume_off" if muted else "volume")
 
     def _toggle_video_mute(self) -> None:
         out = self._video_sound_out if self._video_split else self._video_audio
@@ -880,18 +1097,8 @@ class MainWindow(QMainWindow):
             d.ellipse([cx-Ri, cy-Ri, cx+Ri, cy+Ri],
                       outline=(*CYAN, 255), width=max(2, lw))
 
-            # ── bright glow soft blur applied before core ─────────────────
-            # (draw a slightly larger cyan circle on a separate layer)
-            glow_layer = PIL.Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            gd = PIL.ImageDraw.Draw(glow_layer)
+            # ── core dot (flat matte, no glow) ────────────────────────────
             Rc = int(R * 0.13)
-            gd.ellipse([cx-Rc*2, cy-Rc*2, cx+Rc*2, cy+Rc*2],
-                       fill=(*CYAN, 110))
-            glow_layer = glow_layer.filter(PIL.ImageFilter.GaussianBlur(S // 14))
-            img = PIL.Image.alpha_composite(img, glow_layer)
-            d   = PIL.ImageDraw.Draw(img)
-
-            # ── core dot ──────────────────────────────────────────────────
             d.ellipse([cx-Rc, cy-Rc, cx+Rc, cy+Rc], fill=(*WHITE, 255))
 
             # ── downscale to target size ──────────────────────────────────
@@ -927,7 +1134,7 @@ class MainWindow(QMainWindow):
             sc.TargetPath       = target
             sc.Arguments        = f'"{args}"'
             sc.WorkingDirectory = work_dir
-            sc.Description      = "J.A.R.V.I.S AI Assistant"
+            sc.Description      = "Veridic 1.0 AI Assistant"
             sc.IconLocation     = icon_loc
             sc.save()
             return
@@ -942,7 +1149,7 @@ class MainWindow(QMainWindow):
             f'sc.TargetPath = "{target}"',
             f'sc.Arguments = Chr(34) & "{args}" & Chr(34)',
             f'sc.WorkingDirectory = "{work_dir}"',
-            'sc.Description = "J.A.R.V.I.S AI Assistant"',
+            'sc.Description = "Veridic 1.0 AI Assistant"',
             f'sc.IconLocation = "{icon_loc}"',
             'sc.Save',
         ])
@@ -1065,14 +1272,14 @@ class MainWindow(QMainWindow):
             if _os == "Windows":
                 pythonw  = python.parent / "pythonw.exe"
                 target   = str(pythonw if pythonw.exists() else python)
-                lnk      = str(desktop / "J.A.R.V.I.S.lnk")
+                lnk      = str(desktop / "Veridic 1.0.lnk")
                 icon_loc = str(ico_path) if ico_path.exists() else f"{target},0"
                 self._create_lnk_windows(lnk, target, str(script),
                                          str(script.parent), icon_loc)
 
             # ── macOS — proper .app bundle (no Terminal window) ───────────────
             elif _os == "Darwin":
-                app     = desktop / "J.A.R.V.I.S.app"
+                app     = desktop / "Veridic 1.0.app"
                 mac_dir = app / "Contents" / "MacOS"
                 res_dir = app / "Contents" / "Resources"
                 mac_dir.mkdir(parents=True, exist_ok=True)
@@ -1080,7 +1287,7 @@ class MainWindow(QMainWindow):
 
                 # Launcher executable (bash — runs as background process,
                 # macOS does NOT open Terminal for executables inside .app bundles)
-                launcher = mac_dir / "JARVIS"
+                launcher = mac_dir / "veridic"
                 launcher.write_text(
                     "#!/usr/bin/env bash\n"
                     f'cd "{script.parent}"\n'
@@ -1095,10 +1302,10 @@ class MainWindow(QMainWindow):
                     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
                     '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                     '<plist version="1.0"><dict>\n'
-                    '  <key>CFBundleExecutable</key><string>JARVIS</string>\n'
+                    '  <key>CFBundleExecutable</key><string>veridic</string>\n'
                     '  <key>CFBundleIdentifier</key>'
-                    '<string>com.jarvis.assistant</string>\n'
-                    '  <key>CFBundleName</key><string>J.A.R.V.I.S</string>\n'
+                    '<string>com.veridic.assistant</string>\n'
+                    '  <key>CFBundleName</key><string>Veridic 1.0</string>\n'
                     '  <key>CFBundlePackageType</key><string>APPL</string>\n'
                     '  <key>CFBundleVersion</key><string>1.0</string>\n'
                     '</dict></plist>\n'
@@ -1136,10 +1343,10 @@ class MainWindow(QMainWindow):
                         png_path = ico_path  # fallback to .ico
 
                 icon_line = f"Icon={png_path}\n" if png_path.exists() else ""
-                desk = desktop / "J.A.R.V.I.S.desktop"
+                desk = desktop / "veridic-1.0.desktop"
                 desk.write_text(
                     "[Desktop Entry]\n"
-                    "Name=J.A.R.V.I.S\n"
+                    "Name=Veridic 1.0\n"
                     f"Exec={python} {script}\n"
                     f"Path={script.parent}\n"
                     "Type=Application\n"
@@ -1182,7 +1389,25 @@ class MainWindow(QMainWindow):
             self._position_quick_drawer()
         if hasattr(self, '_ctrl_drawer') and self._ctrl_drawer.isVisible():
             self._position_ctrl_drawer()
+        if hasattr(self, '_notice_popover') and self._notice_popover.isVisible():
+            self._position_notice_popover()
         self._fit_video()
+        if hasattr(self, "_home") and hasattr(self, "hud"):
+            normal = self._mode == "assistant"
+            voice = self._mode == "voice"
+            floating = self._mode == "floating"
+            active = bool(self._chat._entries)
+            avail_h = max(480, self.height())
+            if floating:
+                th = max(140, min(190, int(avail_h * 0.42)))
+            elif voice:
+                th = max(340, min(460, int(avail_h * 0.56)))
+            elif normal and active:
+                th = max(120, min(156, int(avail_h * 0.19)))
+            else:
+                th = max(270, min(340, int(avail_h * 0.42)))
+            if abs(self.hud.face_height - th) > 4:
+                self.hud.set_face_height(th, False)
         QTimer.singleShot(0, self._update_connectors)
 
     def _update_metrics(self):
@@ -1238,106 +1463,696 @@ class MainWindow(QMainWindow):
         self._update_connectors()
 
     def _build_header(self) -> QWidget:
-        w = HeaderBar()
-        w.setFixedHeight(58)
+        """Minimal 56 px top bar: view title at left, quiet icon actions at right.
+        Switches seamlessly to a compact draggable header in floating mode."""
+        w = QWidget()
         self._header = w
+        w.setFixedHeight(56)
         lay = QHBoxLayout(w)
-        lay.setContentsMargins(14, 6, 14, 8)
-        lay.setSpacing(10)
-        lay.addWidget(ArcLogo())
-
-        name_col = QVBoxLayout()
-        name_col.setSpacing(0)
-        display = self._assistant_name.upper()
-        self._title_lbl = QLabel(display)
-        self._title_lbl.setFont(px_font(19, QFont.Weight.Light, spacing=3.5))
-        self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        self._title_lbl.setToolTip(self._subtitle(display))
-        name_col.addWidget(self._title_lbl)
-        self._sub_lbl = QLabel(f"{APP_VERSION}  ·  PERSONAL AI SYSTEM")
-        self._sub_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=2.2))
-        self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
-        name_col.addWidget(self._sub_lbl)
-        lay.addLayout(name_col)
-        lay.addStretch()
-
-        self._state_chip = StateChip()
-        self._state_chip.setFixedSize(220, 34)
-        lay.addWidget(self._state_chip)
-        lay.addStretch()
-
-        clock_col = QVBoxLayout()
-        clock_col.setSpacing(0)
-        self._clock_lbl = QLabel("00:00:00")
-        self._clock_lbl.setFont(px_font(22, QFont.Weight.Light, mono=True, spacing=1))
-        self._clock_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-        clock_col.addWidget(self._clock_lbl)
-        self._date_lbl = QLabel("")
-        self._date_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=1.6))
-        self._date_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
-        self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-        clock_col.addWidget(self._date_lbl)
-        lay.addLayout(clock_col)
+        lay.setContentsMargins(6, 0, 4, 0)
+        lay.setSpacing(6)
+        self._title_lbl = QLabel("Assistant")
+        self._title_lbl.setFont(px_font(15, QFont.Weight.DemiBold))
+        self._title_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._title_lbl)
+        self._sub_lbl = QLabel(w)
+        self._clock_lbl = QLabel(w)
+        self._date_lbl = QLabel(w)
+        for label in (self._sub_lbl, self._clock_lbl, self._date_lbl):
+            label.hide()
+        lay.addStretch(1)
+        self._style_switch = ModeSwitch(current=getattr(getattr(self, "hud", None), "hud_style", "face"))
+        self._style_switch.picked.connect(self._set_hud_style)
+        lay.addWidget(self._style_switch)
+        self._float_pinned = True
+        self._pin_btn = PillActionButton("", self._toggle_float_pin, icon="pin",
+                                         height=32, radius=12, ghost=True, compact=True)
+        self._pin_btn.setCheckable(True)
+        self._pin_btn.setChecked(True)
+        self._pin_btn.setToolTip("Always on top")
+        self._pin_btn.setAccessibleName("Toggle always on top")
+        self._pin_btn.hide()
+        lay.addWidget(self._pin_btn)
+        self._float_type_btn = PillActionButton("", self._toggle_float_input, icon="chat",
+                                                height=32, radius=12, ghost=True, compact=True)
+        self._float_type_btn.setToolTip("Type a message")
+        self._float_type_btn.setAccessibleName("Toggle compact text input")
+        self._float_type_btn.hide()
+        lay.addWidget(self._float_type_btn)
+        self._board_btn = PillActionButton("Board", self._toggle_board, icon="board",
+                                           height=34, radius=12, ghost=True)
+        self._board_btn.setCheckable(True)
+        self._board_btn.setToolTip("Smart Teaching Blackboard  •  Ctrl+Shift+B")
+        self._board_btn.setAccessibleName("Smart Teaching Blackboard")
+        lay.addWidget(self._board_btn)
+        self._chat_toggle_btn = PillActionButton("Chat", self._toggle_chat_drawer, icon="chat",
+                                                 height=34, radius=12, ghost=True)
+        self._chat_toggle_btn.setCheckable(True)
+        self._chat_toggle_btn.setToolTip("Toggle chat drawer  •  Ctrl+J")
+        self._chat_toggle_btn.setAccessibleName("Toggle chat drawer")
+        lay.addWidget(self._chat_toggle_btn)
+        self._share_btn = PillActionButton("Capture", self._capture_menu, icon="camera",
+                                           height=34, radius=12, ghost=True)
+        self._share_btn.setToolTip("Camera preview or ask about your screen")
+        self._share_btn.setAccessibleName("Capture")
+        lay.addWidget(self._share_btn)
+        self._voice_btn = PillActionButton("Voice mode", self._toggle_voice, icon="voice",
+                                           height=34, radius=12, ghost=True)
+        self._voice_btn.setToolTip("Switch between conversation and immersive voice mode")
+        self._voice_btn.setAccessibleName("Voice mode")
+        lay.addWidget(self._voice_btn)
+        self._float_btn = PillActionButton("Float", self._toggle_float, icon="pip",
+                                           height=34, radius=12, ghost=True)
+        self._float_btn.setToolTip("Floating assistant  •  Ctrl+Shift+Space")
+        self._float_btn.setAccessibleName("Float")
+        lay.addWidget(self._float_btn)
+        self._notice_bell = NoticeBellButton()
+        self._notice_bell.setToolTip("Notices")
+        self._notice_bell.setAccessibleName("Notices")
+        self._notice_bell.clicked.connect(self._toggle_notice_popover)
+        lay.addWidget(self._notice_bell)
         return w
 
+    def _build_home(self):
+        panel = QWidget()
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(0, 2, 0, 8)
+        lay.setSpacing(2)
+        self._greeting = QLabel()
+        self._greeting.setTextFormat(Qt.TextFormat.PlainText)
+        self._greeting.setFont(px_font(22, QFont.Weight.Medium))
+        self._greeting.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._greeting.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._greeting)
+        prompt = QLabel("What can I help you with?")
+        prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prompt.setFont(px_font(13))
+        prompt.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        lay.addWidget(prompt)
+        return panel
+
+    def _build_chat_drawer(self) -> QFrame:
+        drawer = QFrame()
+        drawer.setObjectName("ChatDrawer")
+        drawer.setMinimumWidth(260)
+        drawer.setMaximumWidth(720)
+        drawer.setStyleSheet(
+            f"#ChatDrawer {{ background: {C.PANEL}; border: 1px solid {C.BORDER};"
+            " border-radius: 22px; }"
+        )
+        dlay = QVBoxLayout(drawer)
+        dlay.setContentsMargins(16, 12, 14, 14)
+        dlay.setSpacing(10)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(6)
+        title = QLabel("Chat")
+        title.setFont(px_font(15, QFont.Weight.DemiBold))
+        title.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+        hdr.addWidget(title)
+        hdr.addStretch(1)
+        new_btn = PillActionButton("New", self._new_chat, icon="plus", height=28, radius=10, ghost=True)
+        new_btn.setToolTip("Start a new conversation  •  Ctrl+N")
+        hdr.addWidget(new_btn)
+        close_btn = PillActionButton("", lambda: self._set_chat_open(False),
+                                     icon="close", height=28, radius=10, ghost=True, compact=True)
+        close_btn.setToolTip("Close chat drawer  •  Ctrl+J")
+        close_btn.setAccessibleName("Close chat drawer")
+        hdr.addWidget(close_btn)
+        dlay.addLayout(hdr)
+
+        self._chat_empty = QWidget()
+        self._chat_empty.setStyleSheet("background: transparent; border: none;")
+        elay = QVBoxLayout(self._chat_empty)
+        elay.setContentsMargins(4, 24, 4, 8)
+        elay.setSpacing(10)
+        ehint = QLabel("Ask anything by voice or text.\nMessages and code appear here while the Avatar stays centered.")
+        ehint.setWordWrap(True)
+        ehint.setFont(px_font(13))
+        ehint.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        elay.addWidget(ehint)
+        elay.addSpacing(8)
+        for label, icon, slot in (
+            ("Summarize my screen", "screen", self._ask_about_screen),
+            ("Help me code", "code", lambda: self._draft("Help me write or debug code for ")),
+            ("Review a document", "file", self._browse_file),
+            ("Plan my day", "calendar", lambda: self._draft("Help me plan my day.")),
+        ):
+            chip = PillActionButton(label, slot, icon=icon, height=36, radius=18)
+            elay.addWidget(chip)
+        elay.addStretch(1)
+        dlay.addWidget(self._chat_empty, 1)
+
+        self._chat.setMaximumWidth(16777215)
+        self._chat.show()
+        dlay.addWidget(self._chat, 1)
+        return drawer
+
+    def _set_chat_open(self, opened: bool) -> None:
+        self._chat_open = bool(opened)
+        if self._chat_open:
+            self._chat_unread = 0
+        self._refresh_workspace()
+
+    def _toggle_board(self) -> None:
+        if self._mode == "floating":
+            self._toggle_float()
+        self._mode = "assistant" if self._mode == "board" else "board"
+        self._right_panel.hide()
+        self._refresh_workspace()
+
+    def _on_board_saved(self, rec: dict) -> None:
+        title = rec.get("title", "Lesson")
+        pages = rec.get("page_count", 1)
+        pdf = " + PDF" if rec.get("pdf_path") else ""
+        self._log.append_log(f"SYS: Saved Smart Blackboard lesson '{title}' ({pages}p{pdf}) — indexed for AI context.")
+
+    def _on_board_ask_ai(self, prompt: str) -> None:
+        if not prompt:
+            return
+        self._chat_open = True
+        self._chat_unread = 0
+        self._refresh_workspace()
+        self._log.append_log(f"You: {prompt}")
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(prompt,), daemon=True).start()
+
+    def _on_board_action(self, action: str, payload: object = None) -> None:
+        """Thread-safe slot allowing voice/AI tools to open & write live on Smart Blackboard."""
+        if not hasattr(self, "_board"):
+            return
+        data = payload if isinstance(payload, dict) else {}
+        act = str(action or "open").strip().lower()
+        if act in ("open", "write", "new_page", "clear", "save"):
+            if self._mode == "floating":
+                self._toggle_float()
+            if self._mode != "board":
+                self._mode = "board"
+                self._right_panel.hide()
+                self._refresh_workspace()
+        board = self._board
+        if act == "new_page":
+            board.canvas.add_page(title=str(data.get("title") or ""))
+            board._sync_page_label()
+            return
+        if act == "clear":
+            board.canvas.clear_page()
+            return
+        if act == "save":
+            board.save_current(run_ai=bool(data.get("run_ai", True)))
+            return
+        if act == "write":
+            if data.get("new_page"):
+                board.canvas.add_page(title=str(data.get("title") or ""))
+                board._sync_page_label()
+            if data.get("clear"):
+                board.canvas.clear_page()
+            title = str(data.get("title") or "").strip()
+            if title:
+                board.title_in.setText(title)
+            if data.get("subject"):
+                board.subject_in.setText(str(data["subject"]))
+            if data.get("grade"):
+                board.grade_in.setText(str(data["grade"]))
+            body = str(data.get("content") or "").strip()
+            if body:
+                animate = bool(data.get("animate", True))
+                board.add_ai_note(body, title=title if data.get("show_title", True) else "", animate=animate)
+                board._flash_status("Veridic is writing..." if animate else "Added notes to board.")
+                if data.get("auto_save"):
+                    if animate:
+                        board._pending_auto_save = True
+                    else:
+                        board.save_current(run_ai=False)
+
+    def _toggle_chat_drawer(self) -> None:
+        if self._mode not in ("assistant", "board"):
+            self._mode = "assistant"
+            self._right_panel.hide()
+            self._set_chat_open(True)
+            return
+        self._set_chat_open(not self._chat_open)
+
+    def _ask_about_screen(self):
+        if self._mode != "assistant":
+            self._toggle_voice()
+        self._draft("Please summarize what is on my screen.")
+
+    def _send_float(self):
+        txt = self._float_input.text().strip()
+        if not txt:
+            return
+        if not self.on_text_command:
+            self._show_notice("Assistant unavailable", "Connect an AI provider in Settings to send this message.", "warning")
+            return
+        self._float_input.clear()
+        self._log.append_log(f"You: {txt}")
+        threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
+
+    def _toggle_float_input(self):
+        show = self._float_input_bar.isHidden()
+        self._float_input_bar.setVisible(show)
+        if show:
+            self._float_input.setFocus()
+
+    def _toggle_float_pin(self):
+        if self._mode != "floating":
+            return
+        self._float_pinned = not self._float_pinned
+        self._pin_btn.setChecked(self._float_pinned)
+        flags = Qt.WindowType.Tool
+        if self._float_pinned:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+        self.show()
+
+    def _exit_voice_or_float(self):
+        if self._mode == "floating":
+            self._toggle_float()
+        elif self._mode == "voice":
+            self._toggle_voice()
+
+    def _capture_menu(self):
+        from PyQt6.QtWidgets import QMenu
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background: {C.CARD_BG}; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER_A}; border-radius: 16px; padding: 6px; }}"
+            f"QMenu::item {{ padding: 8px 14px; border-radius: 10px; }}"
+            f"QMenu::item:selected {{ background: {C.SELECTED}; }}"
+        )
+        camera = menu.addAction("Open camera preview")
+        screen = menu.addAction("Ask about my screen")
+        selected = menu.exec(self._share_btn.mapToGlobal(self._share_btn.rect().bottomLeft()))
+        if selected is camera:
+            self.start_camera_stream()
+        elif selected is screen:
+            self._ask_about_screen()
+
+    def _draft(self, text):
+        self._input.setText(text)
+        self._input.moveCursor(self._input.textCursor().MoveOperation.End)
+        self._input.setFocus()
+        self._sync_composer_actions()
+
+    def _append_message(self, text):
+        prev_n = len(self._chat._entries)
+        self._chat.append_line(text)
+        added = len(self._chat._entries) > prev_n
+        if added and not (self._mode == "assistant" and self._chat_open):
+            self._chat_unread += 1
+        self._refresh_workspace()
+
+    def _refresh_workspace(self):
+        normal = self._mode == "assistant"
+        board = self._mode == "board"
+        voice = self._mode == "voice"
+        floating = self._mode == "floating"
+        active = bool(self._chat._entries)
+        chat_shown = (normal or board) and self._chat_open
+        media = self._hud_cam_stack.currentIndex() != 0
+        if hasattr(self, "_board"):
+            self._board.setVisible(board)
+        self._center_split.setVisible(not board)
+        self._home.setVisible(normal and not active and not media and not chat_shown)
+        self._transcript.setVisible(chat_shown)
+        if hasattr(self, "_chat_empty"):
+            self._chat_empty.setVisible(not active)
+        self._chat.setVisible(active)
+        # Keep the Avatar / Orb large, dead-center, and completely visible at all times.
+        avail_h = max(480, self.height())
+        if floating:
+            target_h = max(150, min(200, int(avail_h * 0.44)))
+        elif voice:
+            target_h = max(340, min(480, int(avail_h * 0.58)))
+        elif chat_shown:
+            target_h = max(250, min(380, int(avail_h * 0.45)))
+        else:
+            target_h = max(300, min(440, int(avail_h * 0.50)))
+        self.hud.set_face_height(target_h, LOOK.motion > 0)
+        # Show spoken captions below the Avatar whenever the Chat drawer is not
+        # already streaming the same message list.
+        self.hud.show_caption = not (chat_shown and active)
+        self._stage_well.setMaximumHeight(16777215)
+        if chat_shown and not self._chat_was_shown and hasattr(self, "_stage_split"):
+            cw = max(260, min(720, int(self._pane_widths.get("chat", 400))))
+            avail = max(600, self._center_col.width() or self.width())
+            cw = min(cw, max(260, avail - 300))
+            self._stage_split.setSizes([max(280, avail - cw - 12), cw])
+        self._chat_was_shown = chat_shown
+        if chat_shown and active:
+            self._chat._refit_all()
+
+        self._nav_rail.setVisible(normal)
+        self._chat_dock.setVisible(normal)
+        self._voice_dock.setVisible(voice or floating)
+        self._voice_dock.set_compact(floating)
+        busy = self.hud.state in ("SPEAKING", "THINKING", "PROCESSING")
+        self._voice_dock.sync_state(self._muted, busy)
+        if not floating:
+            self._float_input_bar.hide()
+        self._pin_btn.setVisible(floating)
+        self._float_type_btn.setVisible(floating)
+        self._style_switch.setVisible(not board)
+        self._style_switch.set_compact(floating)
+        self._style_switch.set_current(self.hud.hud_style, animate=False)
+        if hasattr(self, "_board_btn"):
+            self._board_btn.setVisible(not floating)
+            self._board_btn.setChecked(board)
+        if hasattr(self, "_chat_toggle_btn"):
+            self._chat_toggle_btn.setVisible(not floating)
+            self._chat_toggle_btn.setChecked(chat_shown)
+            badge = f"Chat ({self._chat_unread})" if (self._chat_unread > 0 and not chat_shown) else "Chat"
+            if self._chat_toggle_btn.text() != badge:
+                self._chat_toggle_btn.setText(badge)
+        self._share_btn.setVisible(not floating)
+        self._voice_btn.setVisible(not floating)
+        self._notice_bell.setVisible(not floating)
+        self._chat_dock.setMaximumWidth(680)
+        self._input.setVisible(normal)
+        self._attach_btn.setVisible(normal)
+        self._chat.set_partial(self.hud._caption_text if (normal or board) else "")
+        self._voice_btn.setText("Voice mode" if not voice else "Conversation")
+        self._voice_btn.set_icon("voice" if not voice else "chat")
+        self._float_btn.setText("Expand" if floating else "Float")
+        self._float_btn.set_icon("expand" if floating else "pip")
+        self._title_lbl.setText(
+            self._assistant_name if floating
+            else ("Smart Blackboard" if board else ("Assistant" if normal else "Voice mode"))
+        )
+        self._title_lbl.setVisible(True)
+        self._sync_composer_actions()
+        self.hud.update()
+
+    def _toggle_sidebar(self):
+        self._sidebar_manual = True
+        self._nav_rail.fold(not self._nav_rail.collapsed, LOOK.motion > 0)
+
+    def _toggle_voice(self):
+        if self._mode == "floating":
+            self._toggle_float()
+            self._mode = "voice"
+        self._mode = "voice" if self._mode == "assistant" else "assistant"
+        self._right_panel.hide()
+        self._refresh_workspace()
+
+    def _toggle_float(self):
+        if self._restricted_overlay():
+            return
+        if self._mode != "floating" and any(w.isVisible() for w in self._popups()):
+            return
+        if self._mode == "floating":
+            self._float_geometry = self.saveGeometry()
+            position = [self.x(), self.y()]
+            if position != self._saved_float_position:
+                from memory.config_manager import update_config
+                try:
+                    update_config(floating_position=position)
+                    self._saved_float_position = position
+                except OSError:
+                    self._log.append_log("SYS: Floating window position could not be saved.")
+            self._mode = self._previous_mode
+            self.setWindowFlags(self._normal_flags)
+            self.setMinimumSize(_MIN_W, _MIN_H)
+            self.restoreGeometry(self._normal_geometry)
+        else:
+            self._previous_mode = self._mode
+            self._normal_geometry = self.saveGeometry()
+            self._normal_flags = self.windowFlags()
+            self._mode = "floating"
+            self._float_pinned = True
+            self._pin_btn.setChecked(True)
+            self._right_panel.hide()
+            self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+            self.setMinimumSize(320, 300)
+            self.resize(368, 448)
+            if hasattr(self, "_float_geometry"):
+                self.restoreGeometry(self._float_geometry)
+            elif isinstance(self._saved_float_position, list) and len(self._saved_float_position) == 2:
+                x, y = self._saved_float_position
+                if all(isinstance(n, int) and abs(n) < 100000 for n in (x, y)):
+                    bounds = QRect(x, y, self.width(), self.height())
+                    if any(scr.availableGeometry().contains(bounds) for scr in QApplication.screens()):
+                        self.move(x, y)
+        self._refresh_workspace()
+        self.show()
+
+    def closeEvent(self, event):
+        if self._mode == "floating":
+            event.ignore()
+            self._toggle_float()
+        else:
+            super().closeEvent(event)
+
+    def _new_chat(self):
+        if not self.on_new_conversation or not self.on_new_conversation():
+            self._show_notice("Conversation unavailable", "Connect an AI provider to start a conversation.", "warning")
+            return
+        if self._chat._entries:
+            self._history.insert(0, self._chat.toPlainText())
+            del self._history[30:]
+            first = self._chat._entries[0][2].splitlines()[0]
+            recent = self._nav_rail.recent
+            recent.setText(first[:25] + ("…" if len(first) > 25 else ""))
+            recent.setToolTip("Previous conversation • " + first[:100])
+            recent.show()
+            if hasattr(self._nav_rail, "_recent_lbl") and not self._nav_rail.collapsed:
+                self._nav_rail._recent_lbl.show()
+        self._chat.clear()
+        self._chat_open = False
+        self._chat_unread = 0
+        self._clear_file()
+        self._input.clear()
+        self._on_nav("chat")
+        self._refresh_workspace()
+
+    def eventFilter(self, obj, event):
+        from PyQt6.QtCore import QEvent
+        if obj is getattr(self, "_lock_screen", None) and event.type() == QEvent.Type.Show:
+            modal = QApplication.activeModalWidget()
+            if modal and hasattr(modal, "reject"):
+                modal.reject()
+        return super().eventFilter(obj, event)
+
+    def _restricted_overlay(self):
+        return any(widget is not None and widget.isVisible() for widget in (
+            getattr(self, "_overlay", None), getattr(self, "_lock_screen", None),
+            getattr(self, "_confirm_overlay", None)))
+
+    def _workspace_shortcut(self, callback):
+        if not self._restricted_overlay():
+            callback()
+
+    def _command_palette(self):
+        items = [
+            ("New conversation", "Ctrl+N", "plus", self._new_chat),
+            ("Smart Teaching Blackboard", "Ctrl+Shift+B", "board", self._toggle_board),
+            ("Toggle chat drawer", "Ctrl+J", "chat", self._toggle_chat_drawer),
+            ("Voice mode", "Immersive voice view", "voice", self._toggle_voice),
+            ("Switch to Living Orb", "Centrepiece", "orb", lambda: self._set_hud_style("orb")),
+            ("Switch to Animated Avatar", "Centrepiece", "face", lambda: self._set_hud_style("face")),
+            ("Floating assistant", "Ctrl+Shift+Space", "pip", self._toggle_float),
+            ("Toggle sidebar", "Ctrl+B", "sidebar", self._toggle_sidebar),
+            ("Toggle microphone", "Ctrl+M / F4", "mic", self._toggle_mute),
+            ("Open camera preview", "Capture", "camera", self.start_camera_stream),
+            ("Ask about my screen", "Capture", "screen", self._ask_about_screen),
+            ("Settings", "Ctrl+,", "gear", self._settings),
+            ("Appearance", "Theme, accent & avatar", "look", self._open_appearance),
+            ("Switch dark / light theme", "Appearance", "moon",
+             lambda: LOOK.set("appearance", "light" if LOOK.get("appearance", "dark") == "dark" else "dark")),
+        ]
+        for key, item in self._nav_rail.buttons.items():
+            if key in ("toggle", "recent", "diagnostics", "new", "appearance", "setup"):
+                continue
+            if self._rail_page_enabled(key):
+                items.append((item.text(), "Navigate", item.icon_kind,
+                              lambda k=key: self._on_nav(k)))
+        CommandPalette(items, parent=self).run()
+
+    def _settings(self):
+        dialog = SettingsDialog(self)
+        self._settings_dialog = dialog
+        dialog.exec()
+        self._settings_dialog = None
+        dialog.deleteLater()
+
+    def _system_theme_changed(self, *_):
+        if LOOK.get("appearance") == "system":
+            self._on_look_changed("appearance")
+
     def _tick_clock(self):
+        hour = time.localtime().tm_hour
+        period = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
+        name = f", {self._user_name}" if self._user_name else ""
+        self._greeting.setText(f"Good {period}{name}.")
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     @staticmethod
     def _subtitle(display: str) -> str:
-        return ("Just A Rather Very Intelligent System"
-                if display.replace(".", "") == "JARVIS" else "Personal AI Assistant")
+        return "Personal AI Assistant"
+
+    def _persist_pane_widths(self) -> None:
+        try:
+            from memory.config_manager import update_config
+            update_config(pane_widths=dict(self._pane_widths))
+        except Exception:
+            pass
+
+    def _on_main_split_moved(self, _pos: int, _index: int) -> None:
+        sizes = self._main_split.sizes()
+        if len(sizes) >= 1 and not self._nav_rail.collapsed and sizes[0] >= 184:
+            self._pane_widths["sidebar"] = max(184, min(420, int(sizes[0])))
+            self._nav_rail._expanded_width = self._pane_widths["sidebar"]
+        if len(sizes) >= 3 and self._right_panel.isVisible() and sizes[2] >= 240:
+            self._pane_widths["utility"] = max(240, min(580, int(sizes[2])))
+        if hasattr(self, "_pane_save_tmr"):
+            self._pane_save_tmr.start()
+
+    def _on_stage_split_moved(self, _pos: int, _index: int) -> None:
+        sizes = self._stage_split.sizes()
+        if len(sizes) >= 2 and self._transcript.isVisible() and sizes[1] >= 260:
+            self._pane_widths["chat"] = max(260, min(720, int(sizes[1])))
+            self._chat._refit_all()
+        if hasattr(self, "_pane_save_tmr"):
+            self._pane_save_tmr.start()
 
     def _fit_side_columns(self) -> None:
-        """Side columns grow with the window, within limits, so the centre keeps
-        the space a larger window was opened for."""
+        """Auto-fold sidebar on very narrow windows while preserving user-dragged pane widths."""
         W = self.width()
-        if hasattr(self, "_left_panel"):
-            self._left_panel.setFixedWidth(max(190, min(250, int(W * 0.19))))
+        if hasattr(self, "_nav_rail") and self._mode == "assistant" and not getattr(self, "_sidebar_manual", False):
+            self._nav_rail.fold(W < 1080, False)
         if hasattr(self, "_right_panel"):
-            self._right_panel.setFixedWidth(max(290, min(400, int(W * 0.27))))
-        # The network graph is the first thing to give up its space: below this
-        # height the gauges and the task list need it more, and the rate itself
-        # is still in STATUS.
-        if hasattr(self, "_net_panel"):
-            self._net_panel.setVisible(self.height() >= 820 and LOOK.module_on("network"))
-        if hasattr(self, "_status_panel"):
-            self._status_panel.setVisible(self.height() >= 900 and LOOK.module_on("status"))
-        if hasattr(self, "_sys_panel"):
-            self._sys_panel.setVisible(LOOK.module_on("systems"))
-        if hasattr(self, "_apps_panel"):
-            self._apps_panel.setVisible(_OS == "Windows" and LOOK.module_on("windows"))
-        if hasattr(self, "_tasks_panel"):
-            self._tasks_panel.setVisible(LOOK.module_on("tasks"))
-        if hasattr(self, "_left_panel"):
-            self._left_panel.setVisible(any(
-                LOOK.module_on(k) for k in ("systems", "windows", "network", "status", "tasks")))
-        QTimer.singleShot(0, self._update_connectors)
+            self._right_panel.setMinimumWidth(240)
+            self._right_panel.setMaximumWidth(580)
+
+    # ── right-rail pages ─────────────────────────────────────────────────────
+    _MODULE_PAGES = {"systems": "systems", "windows": "windows", "network": "network",
+                     "status": "status", "tasks": "tasks"}
+
+    def _rail_page_enabled(self, name: str) -> bool:
+        mod = self._MODULE_PAGES.get(str(name or "").strip().lower())
+        if mod is None:
+            return True
+        if mod == "windows" and _OS != "Windows":
+            return False
+        return LOOK.module_on(mod)
+
+    def show_rail_page(self, name: str) -> None:
+        """Select a right-rail page. Unknown or module-disabled pages are a
+        no-op (the current page stays)."""
+        key = str(name or "").strip().lower()
+        page = getattr(self, "_rail_pages", {}).get(key)
+        if page is None or not self._rail_page_enabled(key):
+            return
+        was_hidden = not self._right_panel.isVisible()
+        self._right_panel.show()
+        if was_hidden and hasattr(self, "_main_split"):
+            sizes = self._main_split.sizes()
+            total = max(self.width(), sum(sizes))
+            sw = self._nav_rail.width() if self._nav_rail.isVisible() else 0
+            uw = max(240, min(580, int(self._pane_widths.get("utility", 320))))
+            self._main_split.setSizes([sw, max(360, total - sw - uw - 24), uw])
+        self._rail_stack.setCurrentWidget(page)
+        self._rail_page = key
+        if hasattr(self, "_nav_rail"):
+            self._nav_rail.set_selected(key)
+
+    def _apply_look_modules(self) -> None:
+        """LOOK module toggles hide the matching nav item and page; the rail
+        always marks the page that is actually showing (including at start-up)."""
+        if not hasattr(self, "_nav_rail"):
+            return
+        for mod in ("systems", "windows", "network", "status", "tasks"):
+            btn = self._nav_rail.buttons.get(mod)
+            if btn is not None:
+                btn.setVisible(self._rail_page_enabled(mod))
+        cur = getattr(self, "_rail_page", "activity")
+        if not self._rail_page_enabled(cur):
+            self.show_rail_page("activity")
+        else:
+            self._nav_rail.set_selected(cur if self._right_panel.isVisible() else "chat")
+
+    def _restore_nav_selection(self) -> None:
+        """Action destinations (chat, notices, drawers) do not change the rail
+        page, so the rail keeps marking the page that is on screen."""
+        if hasattr(self, "_nav_rail"):
+            self._nav_rail.set_selected(self._rail_page if self._right_panel.isVisible() else "chat")
+
+    def _on_nav(self, page: str) -> None:
+        """Sidebar destination. Chat shows the conversation tab and focuses
+        the input; page destinations select a right-rail page; Setup and
+        Controls open their drawers."""
+        actions = {"new": self._new_chat, "toggle": self._toggle_sidebar, "setup": self._settings,
+                   "memory": self._open_memory_panel, "plugins": self._open_plugin_manager,
+                   "appearance": self._open_appearance}
+        if page in actions:
+            self._restore_nav_selection()
+            actions[page]()
+            return
+        if page == "diagnostics":
+            self._nav_rail.diagnostic_group.setVisible(self._nav_rail.diagnostic_group.isHidden())
+            return
+        if page == "recent":
+            page = "history"
+        if page == "history":
+            self._filter_history(self._history_search.text() if hasattr(self, "_history_search") else "")
+        if page == "chat":
+            self._right_panel.hide()
+            self._rail_page = "chat"
+            self._show_log_tab("conversation")
+            self._restore_nav_selection()
+            if hasattr(self, "_input"):
+                self._input.setFocus()
+            return
+        if page == "notices":
+            self._restore_nav_selection()
+            self._toggle_notice_popover()
+            return
+        if page in getattr(self, "_rail_pages", {}):
+            if self._rail_page_enabled(page):
+                self.show_rail_page(page)
+                if page == "activity":
+                    self._show_log_tab("system")
+            else:
+                self._restore_nav_selection()
+            return
+        if page == "controls":
+            self._restore_nav_selection()
+            if hasattr(self, "_ctrl_btn"):
+                self._ctrl_btn.setChecked(True)
+            self._toggle_controls(True)
+            return
+        self._restore_nav_selection()
+
+    def _filter_history(self, query: str) -> None:
+        q = (query or "").strip().lower()
+        entries = [h for h in self._history if not q or q in h.lower()]
+        empty = "No matching conversations." if q else "No previous conversations in this session."
+        self._history_text.setPlainText("\n\n────────\n\n".join(entries) or empty)
 
     def _refresh_identity_rows(self) -> None:
         """Engine and voice, read from config — on start and whenever they change."""
         try:
             from memory.config_manager import get_provider_mode, get_voice
             mode = str(get_provider_mode() or "gemini")
-            engine = "GEMINI LIVE" if mode == "gemini" else f"LOCAL {mode.upper()}"
+            engine = "Gemini Live" if mode == "gemini" else f"Local {mode.capitalize()}"
             voice = str(get_voice() or "--").upper()
         except Exception:
-            engine, voice = "GEMINI LIVE", "--"
+            engine, voice = "Gemini Live", "--"
         self._engine_label = engine
+        if hasattr(self, "_nav_rail") and hasattr(self._nav_rail, "set_profile"):
+            self._nav_rail.set_profile(self._user_name, engine)
         if hasattr(self, "_row_engine"):
-            self._row_engine.set_value(engine, "PRI")
+            self._row_engine.set_value(engine.upper(), "PRI")
             self._row_voice.set_value(voice)
         self._refresh_status_strip()
 
     def _refresh_status_strip(self) -> None:
         if not hasattr(self, "_status_strip"):
             return
-        mic = ("MIC · MUTED", "MUTED_C") if self._muted else ("MIC · LIVE", "GREEN")
         self._status_strip.set_items([
             (f"ENGINE · {getattr(self, '_engine_label', 'GEMINI LIVE')}", "GREEN"),
-            mic,
             (f"PROTOCOL · {APP_PROTOCOL}", "PRI"),
         ])
 
@@ -1411,13 +2226,14 @@ class MainWindow(QMainWindow):
         for _ in range(6):
             row = TaskRow()
             row.clicked.connect(self._open_task)
+            row.stop_clicked.connect(self._stop_task)
             row.hide()
             rows_lay.addWidget(row)
             self._task_rows.append(row)
         self._tasks_empty = QLabel("No background tasks yet.")
         self._tasks_empty.setFont(px_font(10))
         self._tasks_empty.setWordWrap(True)
-        self._tasks_empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._tasks_empty.setStyleSheet(f"color: {C.MUTED}; background: transparent;")
         rows_lay.addWidget(self._tasks_empty)
         rows_lay.addStretch()
         # Scrolls rather than grows: the column must fit an 580-pixel-high
@@ -1453,7 +2269,7 @@ class MainWindow(QMainWindow):
                                       "\"every weekday at 08:30, tell me the weather\".")
         self._routines_empty.setFont(px_font(10))
         self._routines_empty.setWordWrap(True)
-        self._routines_empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._routines_empty.setStyleSheet(f"color: {C.MUTED}; background: transparent;")
         r_lay.addWidget(self._routines_empty)
         r_lay.addStretch()
         r_scroll = QScrollArea()
@@ -1581,8 +2397,14 @@ class MainWindow(QMainWindow):
             tasks = eng.list(12) if eng else []
         except Exception:
             tasks = []
-        active = [t for t in tasks if t["status"] in ("running", "waiting_quota", "queued", "scheduled")]
-        shown = (active + [t for t in tasks if t not in active])[:len(self._task_rows)]
+        try:
+            from core.screen_agent import runner as scr_runner
+            scr_tasks = scr_runner.manager().list(6)
+        except Exception:
+            scr_tasks = []
+        all_tasks = scr_tasks + tasks
+        active = [t for t in all_tasks if t["status"] in ("running", "waiting_quota", "queued", "scheduled")]
+        shown = (active + [t for t in all_tasks if t not in active])[:len(self._task_rows)]
         for i, row in enumerate(self._task_rows):
             task = shown[i] if i < len(shown) else None
             row.set_task(task)
@@ -1590,7 +2412,69 @@ class MainWindow(QMainWindow):
         self._tasks_empty.setVisible(not shown)
         self._tasks_panel.set_code(f"{len(active)} ACTIVE" if active else "")
 
+    def _subscribe_sensors(self) -> None:
+        try:
+            from core import sensors
+
+            def _emit() -> None:
+                try:
+                    self._sensors_sig.emit(sensors.active())
+                except RuntimeError:
+                    pass
+
+            sensors.subscribe(_emit)
+        except Exception:
+            pass
+
+    def _on_sensors_changed(self, state: object) -> None:
+        data = state if isinstance(state, dict) else {}
+        active = [kind.title() for kind in ("camera", "screen") if data.get(kind)]
+        if active:
+            self._sensor_lbl.setText(" and ".join(active) + " capture active")
+            self._sensor_bar.show()
+        else:
+            self._sensor_bar.hide()
+
+    def _stop_active_screen_task(self) -> None:
+        try:
+            from core import sensors
+            threading.Thread(target=sensors.stop_all, daemon=True).start()
+        except Exception:
+            pass
+        try:
+            from core import sensors
+            sensors.stop("screen_task")
+        except Exception:
+            pass
+        self._refresh_tasks()
+
+    def _stop_task(self, tid: str) -> None:
+        if str(tid).startswith("scr_"):
+            try:
+                from core.screen_agent import runner as scr_runner
+                scr_runner.manager().stop(tid)
+            except Exception:
+                pass
+            self._refresh_tasks()
+
     def _open_task(self, tid: str) -> None:
+        if str(tid).startswith("scr_"):
+            try:
+                from core.screen_agent import runner as scr_runner
+                t = scr_runner.manager().get(tid)
+            except Exception:
+                t = None
+            if t:
+                st = t.get("screen_status") or t["status"]
+                head = (
+                    f"{t['title']}\n\n{st} · {t['used']['seconds']:.1f}s / "
+                    f"{t['budget']['minutes']:.1f} min · {t['used'].get('steps', 0)}/{t['budget'].get('steps', 0)} steps"
+                )
+                if t.get("error"):
+                    head += f"\n{t['error']}"
+                lines = [f"· {e['text']}" for e in (t.get("events") or [])[-14:]]
+                self._show_content("SCREEN TASK", (head + "\n\n" + "\n".join(lines))[:4000])
+                return
         try:
             from core.tasks import desktop
             eng = desktop.engine()
@@ -1613,49 +2497,181 @@ class MainWindow(QMainWindow):
             body = head + "\n\n" + "\n".join(lines)
         self._show_content("BACKGROUND TASK", body[:4000])
 
+    @staticmethod
+    def _scroll_page(widget: QWidget) -> QScrollArea:
+        """Wrap a rail page in a transparent vertical scroll area so it fits
+        the minimum window height."""
+        sc = QScrollArea()
+        sc.setWidget(widget)
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sc.setStyleSheet("QScrollArea { background: transparent; border: none; }" + scroll_css())
+        sc.viewport().setStyleSheet("background: transparent;")
+        return sc
+
+    def _build_logs_page(self) -> QWidget:
+        """Right-panel activity view: CLEAN 2-tab header (CONVERSATION /
+        SYSTEM LOG) over the conversation cards and compact system log."""
+        page = QWidget()
+        page.setObjectName("LogPage")
+        page.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        tabs = QHBoxLayout()
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(2)
+        self._log_tab_btns: dict[str, QPushButton] = {}
+        for key, label in (("conversation", "CONVERSATION"),
+                           ("system", "SYSTEM LOG")):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setFixedHeight(32)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setFont(px_font(10, QFont.Weight.DemiBold, spacing=1.4))
+            b.clicked.connect(lambda _c=False, k=key: self._show_log_tab(k))
+            tabs.addWidget(b, 1)
+            self._log_tab_btns[key] = b
+        lay.addLayout(tabs)
+        self._log_stack = QStackedWidget()
+        self._log_stack.setStyleSheet("background: transparent;")
+        self._chat = ChatLogWidget()
+        self._chat.setObjectName("ConversationLog")
+        self._sys_log = SystemLogWidget()
+        self._sys_log.setObjectName("SystemLog")
+        self._log_stack.addWidget(self._sys_log)
+        lay.addWidget(self._log_stack, stretch=1)
+        self._log_tab = "conversation"
+        self._style_log_tabs()
+        return page
+
+    def _show_log_tab(self, key: str) -> None:
+        key = "system" if str(key or "").lower().startswith("sys") else "conversation"
+        self._log_tab = key
+        if hasattr(self, "_log_stack"):
+            self._log_stack.setCurrentWidget(self._sys_log)
+            if key == "conversation":
+                self._right_panel.hide()
+        self._style_log_tabs()
+
+    def _style_log_tabs(self) -> None:
+        for key, b in getattr(self, "_log_tab_btns", {}).items():
+            on = key == getattr(self, "_log_tab", "conversation")
+            b.setChecked(on)
+            b.setStyleSheet(
+                f"QPushButton {{ background: transparent;"
+                f" color: {C.INK if on else C.MUTED}; border: none;"
+                f" border-bottom: 2px solid {C.GOLD if on else 'transparent'};"
+                f" padding: 6px 4px; text-align: center; }}"
+                f"QPushButton:hover {{ color: {C.INK}; }}")
+
+    def _build_notice_popover(self) -> QFrame:
+        """Notices dropdown anchored under the header bell, hidden until asked."""
+        pop = QFrame(self.centralWidget())
+        pop.setObjectName("NoticePopover")
+        pop.setStyleSheet(
+            f"#NoticePopover {{ background: {C.SURFACE};"
+            f" border: 1px solid {rgba_css(C.GOLD, 0.22)}; border-radius: 6px; }}")
+        pop.setFixedWidth(320)
+        lay = QVBoxLayout(pop)
+        lay.setContentsMargins(1, 1, 1, 1)
+        lay.setSpacing(0)
+        self._notice_board = NoticeBoard(pop, framed=False)
+        self._notice_board.changed.connect(self._on_notices_changed)
+        lay.addWidget(self._notice_board)
+        pop.hide()
+        return pop
+
+    def _on_notices_changed(self, count: int) -> None:
+        if hasattr(self, "_notice_bell"):
+            self._notice_bell.set_count(int(count))
+        if getattr(self, "_notice_popover", None) is not None \
+                and self._notice_popover.isVisible():
+            self._position_notice_popover()
+
+    def _position_notice_popover(self) -> None:
+        pop = getattr(self, "_notice_popover", None)
+        if pop is None:
+            return
+        cw = self.centralWidget()
+        board = getattr(self, "_notice_board", None)
+        pw = 320
+        ph = (board.height() if board is not None else 80) + 2
+        bx, by = 0, 0
+        try:
+            pt = self._notice_bell.mapTo(cw, QPoint(0, 0))
+            bx, by = pt.x(), pt.y()
+            bw, bh = self._notice_bell.width(), self._notice_bell.height()
+        except Exception:
+            bw, bh = 34, 34
+        x = bx + bw - pw
+        x = max(8, min(x, cw.width() - pw - 8))
+        y = by + bh + 6
+        y = max(8, min(y, cw.height() - ph - 8))
+        pop.setGeometry(x, y, pw, ph)
+
+    def _toggle_notice_popover(self, *_a) -> None:
+        pop = getattr(self, "_notice_popover", None)
+        if pop is None:
+            return
+        if pop.isVisible():
+            pop.hide()
+            return
+        self._close_popups()
+        self._close_setup()
+        self._close_controls()
+        self._position_notice_popover()
+        pop.show()
+        pop.raise_()
+
     def _build_right_panel(self) -> QWidget:
         w = QWidget()
         w.setStyleSheet("background: transparent;")
-        w.setFixedWidth(300)
+        w.setMinimumWidth(240)
+        w.setMaximumWidth(580)
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        comm = HoloPanel("COMMUNICATIONS", "LOG")
-        comm.set_side("right", 6)
-        self._comm_panel = comm
-        self._log = LogWidget()
-        comm.body.addWidget(self._log)
-        lay.addWidget(comm, stretch=1)
+        # No permanent notice box here: notices live in the header bell.
+        # Page stack: logs with tabs (default), Systems, Windows, Network,
+        # Status, Tasks(+routines), History & Knowledge.
+        self._rail_stack = QStackedWidget()
+        self._rail_stack.setStyleSheet("background: transparent;")
+        self._rail_pages: dict[str, QWidget] = {}
+        self._rail_pages["activity"] = self._build_logs_page()
 
-        cmd = HoloPanel("COMMAND", "INPUT")
-        cmd.set_side("right", 7)
-        self._cmd_panel = cmd
-        self._drop_zone = FileDropZone()
-        self._drop_zone.file_selected.connect(self._on_file_selected)
-        cmd.body.addWidget(self._drop_zone)
+        for name, panel in (("systems", self._sys_panel), ("windows", self._apps_panel),
+                            ("network", self._net_panel), ("status", self._status_panel),
+                            ("tasks", self._tasks_panel)):
+            self._rail_pages[name] = self._scroll_page(panel)
 
-        self._file_hint = QLabel("No file loaded")
-        self._file_hint.setFont(px_font(10))
-        self._file_hint.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        self._file_hint.setWordWrap(True)
-        cmd.body.addWidget(self._file_hint)
+        hist = HoloPanel("Conversations", "")
+        hist.set_side("right", 7)
+        self._history_panel = hist
+        self._history_search = QLineEdit()
+        self._history_search.setPlaceholderText("Filter session transcripts...")
+        self._history_search.setFont(px_font(12))
+        from gui.style import input_css
+        self._history_search.setStyleSheet(input_css(12))
+        self._history_search.textChanged.connect(self._filter_history)
+        hist.body.addWidget(self._history_search)
+        self._history_text = QTextEdit()
+        self._history_text.setReadOnly(True)
+        self._history_text.setFont(px_font(13))
+        self._history_text.setStyleSheet(
+            f"QTextEdit {{ color: {C.TEXT}; background: transparent; border: none; }}" + scroll_css())
+        hist.body.addWidget(self._history_text)
+        self._rail_pages["history"] = self._scroll_page(hist)
 
-        cmd.body.addWidget(self._build_input_row())
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self._mute_btn = IconButton("mic", 38, "MIC ACTIVE", "GREEN")
-        self._mute_btn.setToolTip("Mute or unmute the microphone  [F4]")
-        self._mute_btn.clicked.connect(self._toggle_mute)
-        self._style_mute_btn()
-        row.addWidget(self._mute_btn, 1)
-        self._interrupt_btn = IconButton("stop", 38, "INTERRUPT", "MUTED_C")
-        self._interrupt_btn.setToolTip("Stop the assistant mid-sentence  [ESC]")
-        self._interrupt_btn.clicked.connect(self._do_interrupt)
-        row.addWidget(self._interrupt_btn, 1)
-        cmd.body.addLayout(row)
-        lay.addWidget(cmd)
+        for name in ("activity", "systems", "windows", "network", "status",
+                     "tasks", "history"):
+            self._rail_stack.addWidget(self._rail_pages[name])
+        self._rail_page = "activity"
+        self._rail_stack.setCurrentWidget(self._rail_pages["activity"])
+        lay.addWidget(self._rail_stack, stretch=1)
         return w
 
     def _build_quick_drawer(self) -> QWidget:
@@ -1677,23 +2693,16 @@ class MainWindow(QMainWindow):
             lay.addWidget(b)
             return b
 
-        _btn("◉  REMOTE CONTROL", self._open_remote, self._BTN_PRI)
-        _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
-        self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
-        _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
-        _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
-        _btn("🧠  MEMORY", self._open_memory_panel)
-        _btn("🧩  PLUGINS", self._open_plugin_manager)
-        _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
-        _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
-        # The button is built here with the rest of the drawer; the panel behind
-        # it — and the whole providers package — is imported on the click. The
-        # drawer used to stutter for a measured 2.104 seconds because a state
-        # check imported openwakeword while it was being built, and adding a
-        # second thing that does that would undo the fix rather than repeat it.
-        # "&&": a single & in a button label is Qt's shortcut marker, and it
-        # was being drawn as an underscore — "ENGINE _PROVIDERS".
-        _btn("🔌  ENGINE && PROVIDERS", self._open_providers)
+        _btn("Remote control", self._open_remote, self._BTN_PRI)
+        _btn("Create desktop shortcut", self._create_desktop_shortcut)
+        self._autostart_btn = _btn("Auto-start: Off", self._toggle_autostart)
+        _btn("Customise assistant", self._open_customize)
+        _btn("Audio devices", self._open_audio_devices)
+        _btn("Memory", self._open_memory_panel)
+        _btn("Plugins", self._open_plugin_manager)
+        _btn("Plugin settings", self._open_plugin_settings)
+        _btn("Unlock PIN", self._set_unlock_pin)
+        _btn("Engine && providers", self._open_providers)
 
         w.adjustSize()
         return w
@@ -1715,7 +2724,7 @@ class MainWindow(QMainWindow):
             lay.addWidget(button)
             return button
 
-        fs_btn = _row(QPushButton("⛶  FULLSCREEN  [F11]"), self._BTN_DIM)
+        fs_btn = _row(QPushButton("Fullscreen  [F11]"), self._BTN_DIM)
         fs_btn.clicked.connect(self._toggle_fullscreen)
 
         self._brief_btn = _row(QPushButton())
@@ -1726,7 +2735,7 @@ class MainWindow(QMainWindow):
         self._wake_sleep_btn = _row(QPushButton())
         self._wake_sleep_btn.clicked.connect(self._tap_wake_manual)
         # Neutral until the real state lands from the background warm-up.
-        self._wake_btn.setText("🎙  WAKE WORD")
+        self._wake_btn.setText("Wake word")
         self._wake_btn.setStyleSheet(self._BTN_DIM)
         self._wake_sleep_btn.hide()
 
@@ -1807,6 +2816,8 @@ class MainWindow(QMainWindow):
         if checked:
             self._close_popups()
             self._close_controls()
+            if hasattr(self, "_notice_popover"):
+                self._notice_popover.hide()
             self._position_quick_drawer()
             self._quick_drawer.show()
             self._quick_drawer.raise_()
@@ -1817,6 +2828,8 @@ class MainWindow(QMainWindow):
         if checked:
             self._close_popups()
             self._close_setup()
+            if hasattr(self, "_notice_popover"):
+                self._notice_popover.hide()
             self._refresh_wake_btns()   # cheap now: the state was warmed at boot
             self._position_ctrl_drawer()
             self._ctrl_drawer.show()
@@ -1844,7 +2857,7 @@ class MainWindow(QMainWindow):
         h = drawer.sizeHint().height()
         top_min = self._header.height() + 2 if hasattr(self, "_header") else 60
         if hasattr(self, "_dock"):
-            bottom = self._dock.mapTo(cw, QPoint(0, 0)).y() + 6
+            bottom = cw.height() - 12
             top = max(top_min, bottom - h)
         else:
             top = top_min
@@ -1871,56 +2884,134 @@ class MainWindow(QMainWindow):
                 pass
             self._place_drawer(self._ctrl_drawer, left)
 
-    def _build_input_row(self) -> QWidget:
-        box = CommandFrame()
-        row = QHBoxLayout(box)
-        row.setContentsMargins(12, 0, 4, 0)
-        row.setSpacing(6)
-        prompt = QLabel("›")
-        prompt.setFont(px_font(20, QFont.Weight.Light))
-        prompt.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        row.addWidget(prompt)
+    def _build_chat_dock(self) -> QWidget:
+        """Floating-style rounded message composer with attached-file chip."""
+        w = ComposerFrame()
+        w.setMinimumHeight(56)
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(6)
 
-        self._input = QLineEdit()
-        self._input.setPlaceholderText("Type a command or question…")
-        self._input.setFont(px_font(13))
-        self._input.setStyleSheet(f"""
-            QLineEdit {{
-                background: transparent; color: {C.WHITE};
-                border: none; padding: 0;
-                selection-background-color: {C.PRI_GHO};
-            }}
-        """)
+        # Removable filename chip shown right above the input row.
+        self._file_chip = QFrame()
+        self._file_chip.setObjectName("FileChip")
+        self._file_chip.setStyleSheet(
+            f"#FileChip {{ background: {C.PANEL2}; border: 1px solid {C.BORDER};"
+            " border-radius: 10px; }")
+        self._file_chip.setFixedHeight(28)
+        chip_row = QHBoxLayout(self._file_chip)
+        chip_row.setContentsMargins(10, 0, 4, 0)
+        chip_row.setSpacing(6)
+        self._file_chip_lbl = QLabel("")
+        self._file_chip_lbl.setFont(px_font(12, QFont.Weight.Medium))
+        self._file_chip_lbl.setStyleSheet(
+            f"color: {C.TEXT}; background: transparent; border: none;")
+        self._file_chip_lbl.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                          QSizePolicy.Policy.Preferred)
+        chip_row.addWidget(self._file_chip_lbl, 1)
+        chip_clear = IconButton("close", 22, colour="TEXT_MED", radius=6)
+        chip_clear.setToolTip("Remove attached file")
+        chip_clear.clicked.connect(self._clear_file)
+        chip_row.addWidget(chip_clear)
+        self._file_chip.hide()
+        lay.addWidget(self._file_chip, stretch=0)
+
+        lay.addWidget(self._build_input_row(), stretch=0)
+        return w
+
+    def _build_input_row(self) -> QWidget:
+        """Unified command bar: attach & camera left, expanding input center,
+        mic / voice / stop / send right with contextual emphasis."""
+        box = QWidget()
+        box.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(4)
+
+        self._drop_zone = FileDropZone(self)
+        self._drop_zone.hide()
+        self._drop_zone.file_selected.connect(self._on_file_selected)
+
+        self._attach_btn = IconButton("attach", 36, colour="TEXT_MED", radius=18)
+        self._attach_btn.setToolTip("Attach a file or folder")
+        self._attach_btn.clicked.connect(self._browse_file)
+        row.addWidget(self._attach_btn, 0, Qt.AlignmentFlag.AlignBottom)
+
+        self._cam_btn = IconButton("camera", 36, colour="TEXT_MED", radius=18)
+        self._cam_btn.setToolTip("Open camera preview")
+        self._cam_btn.clicked.connect(self.start_camera_stream)
+        row.addWidget(self._cam_btn, 0, Qt.AlignmentFlag.AlignBottom)
+
+        self._input = ComposerInput()
+        self._input.setPlaceholderText(f"Ask {self._assistant_name} anything...")
+        self._input.setFont(px_font(15))
+        self._input.setStyleSheet(
+            f"QPlainTextEdit {{ background: transparent; color: {C.TEXT}; border: none; }}")
         self._input.returnPressed.connect(self._send)
+        self._input.textChanged.connect(self._sync_composer_actions)
         row.addWidget(self._input, stretch=1)
 
-        send = IconButton("send", 32)
+        self._mute_btn = IconButton("mic", 36, colour="GREEN", radius=18)
+        self._mute_btn.setToolTip("Mute or unmute the microphone  [F4]")
+        self._mute_btn.clicked.connect(self._toggle_mute)
+        row.addWidget(self._mute_btn, 0, Qt.AlignmentFlag.AlignBottom)
+
+        self._composer_voice_btn = IconButton("voice", 36, colour="TEXT_MED", radius=18)
+        self._composer_voice_btn.setToolTip("Open immersive voice mode")
+        self._composer_voice_btn.clicked.connect(self._toggle_voice)
+        row.addWidget(self._composer_voice_btn, 0, Qt.AlignmentFlag.AlignBottom)
+
+        self._interrupt_btn = IconButton("stop", 36, colour="RED", radius=18, filled=True)
+        self._interrupt_btn.setCheckable(True)
+        self._interrupt_btn.setToolTip("Stop the assistant mid-sentence  [Esc]")
+        self._interrupt_btn.clicked.connect(self._do_interrupt)
+        row.addWidget(self._interrupt_btn, 0, Qt.AlignmentFlag.AlignBottom)
+
+        send = self._send_btn = IconButton("send", 36, radius=18, filled=True)
         send.setToolTip("Send  [Enter]")
         send.clicked.connect(self._send)
-        row.addWidget(send)
+        row.addWidget(send, 0, Qt.AlignmentFlag.AlignBottom)
+        for button in (self._attach_btn, self._cam_btn, self._mute_btn,
+                       self._composer_voice_btn, self._interrupt_btn, send):
+            button.setFixedSize(36, 36)
+            button.setAccessibleName(button.toolTip())
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._style_mute_btn()
+        self._sync_composer_actions()
         return box
 
+    def _sync_composer_actions(self) -> None:
+        if not hasattr(self, "_send_btn") or not hasattr(self, "_input"):
+            return
+        normal = self._mode == "assistant"
+        has_text = bool(self._input.text().strip())
+        busy = self.hud.state in ("SPEAKING", "THINKING", "PROCESSING")
+        self._cam_btn.setVisible(normal)
+        self._composer_voice_btn.setVisible(normal and not has_text and not busy)
+        self._interrupt_btn.setVisible(busy)
+        self._send_btn.setVisible(normal and (has_text or not busy))
+        self._send_btn.setEnabled(has_text)
+        self._send_btn.set_look(kind="send", colour=(None if has_text else "TEXT_DIM"),
+                                filled=has_text)
+
     def _build_content_panel(self) -> QWidget:
-        """
-        Panel below the HUD — shows search results, news, briefings, reviews.
-        Hidden by default; appears when show_content() is called.
-        """
-        w = HoloPanel("BRIEFING", "")
+        """Rounded minimalist card below the stage for briefings, task timelines,
+        reviews, and recoverable errors."""
+        w = ModernPanel("Briefing", "")
         w.setObjectName("ContentPanel")
         w.hide()
-        # The panel paints its own title and time; these stand in for the
-        # labels that used to hold them, so everything that sets them still does.
         self._content_title_lbl = PanelText(w, "title")
         self._content_ts_lbl = PanelText(w, "code")
 
-        dismiss = IconButton("close", 22)
+        dismiss = IconButton("close", 28, colour="TEXT_MED", radius=8)
         dismiss.setToolTip("Dismiss")
-        dismiss.clicked.connect(w.hide)
+        dismiss.setAccessibleName("Dismiss panel")
+        dismiss.clicked.connect(lambda: (w.hide(), self._refresh_workspace()))
         w.add_header_widget(dismiss)
 
         self._content_display = QTextEdit()
         self._content_display.setReadOnly(True)
-        self._content_display.setFont(px_font(13))
+        self._content_display.setFont(px_font(14))
         self._content_display.setMinimumHeight(60)
         self._content_display.setFrameShape(QFrame.Shape.NoFrame)
         self._content_display.setSizePolicy(
@@ -1956,9 +3047,22 @@ class MainWindow(QMainWindow):
         new[idx] = want
         split.setSizes(new)
 
+    def _show_notice(self, title: str, text: str, kind: str = "info"):
+        """Slot — Qt main thread. Posts a notice on the notice board."""
+        try:
+            self._notice_board.post(title, text, kind)
+        except Exception as e:
+            print(f"[Notice] not posted: {e}")
+
     def _show_content(self, title: str, text: str):
         """Slot — runs on Qt main thread. Updates and shows the content panel."""
         import time as _time
+        # Opening a content card whose title matches a live notice
+        # acknowledges that notice (on-demand opens never light a new row).
+        try:
+            self._notice_board.acknowledge_title(title)
+        except Exception:
+            pass
         # The panel opens below the head, so the head looks down at it. It is a
         # tiny thing that answers "did that land?" before you read a word.
         self.hud.glance(0.0, -0.85, hold=1.3)
@@ -1966,13 +3070,43 @@ class MainWindow(QMainWindow):
         # dash is a search or a name in the user's language, and str.upper()
         # applies English rules to it (Turkish "istanbul" -> "ISTANBUL").
         label, dash, rest = str(title or "").partition(" — ")
-        self._content_title_lbl.setText((label.upper() + dash + rest)[:48])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._content_title_lbl.setText((label + dash + rest)[:64])
+        self._content_ts_lbl.setText(_time.strftime("%H:%M"))
         self._content_display.setPlainText(text)
         self._content_display.moveCursor(
             self._content_display.textCursor().MoveOperation.Start
         )
-        self._reveal_below_hud(self._content_panel, 220)
+        # Provide a real recovery action for connection/provider errors.
+        low = f"{title} {text}".lower()
+        actions = []
+        if hasattr(self._content_panel, "set_actions"):
+            if any(k in low for k in ("unavailable", "provider", "api key", "disconnected", "offline")):
+                actions.append(action("Open settings", self._settings, kind="primary",
+                                      icon="gear", height=30))
+                actions.append(action("Configure providers", self._open_providers, height=30))
+            self._content_panel.set_actions(actions)
+        self._content_panel.setMaximumHeight(168 if actions else 260)
+        self._reveal_below_hud(self._content_panel, 152 if actions else 200)
+        self._refresh_workspace()
+
+    def _show_attendance(self, data):
+        """Slot — Qt main thread. Update the live attendance pop-up (one pop-up at a time)."""
+        try:
+            ov = getattr(self, "_attendance_overlay", None)
+            fresh = ov is None
+            if fresh:
+                from gui.attendance_panel import AttendancePanel
+                ov = AttendancePanel(parent=self.centralWidget())
+                self._attendance_overlay = ov
+            ov.update_state(dict(data or {}))
+            if fresh:
+                self._show_popup(ov, 540, 380)
+            else:
+                ov.show()
+                ov.raise_()
+                self._fit_popup(ov)
+        except Exception as e:
+            print(f"[Attendance] panel failed: {type(e).__name__}: {e}")
 
     # ── the coding agent, live ───────────────────────────────────────────────
     # The panel under the head shows a coding job while it runs: what was asked,
@@ -1988,74 +3122,97 @@ class MainWindow(QMainWindow):
     _JOB_PHASES = ("reading", "planning", "writing", "checking", "testing")
 
     def _show_code_job(self, job: dict):
-        """Slot — Qt main thread. Draws the coding agent's progress."""
+        """Slot — Qt main thread. Renders the coding agent's activity as a clean vertical timeline."""
         import time as _time
         if not job:
             return
         e = self._esc
         col = lambda name: getattr(C, name, C.TEXT)
-        status = job.get("status", "")
+        status = str(job.get("status", "") or "").lower()
         finished = job.get("finished")
-        took = (finished or _time.time()) - job.get("started", _time.time())
+        took = max(0.0, (finished or _time.time()) - job.get("started", _time.time()))
 
-        # Phase strip: where in the job it is, readable at a glance.
-        strip = []
         phases = list(job.get("phases") or self._JOB_PHASES)
         here = phases.index(status) if status in phases else (
             len(phases) if finished else -1)
-        for i, ph in enumerate(phases):
-            c = C.GREEN if i < here else (C.PRI if i == here else C.TEXT_DIM)
-            mark = "●" if i <= here else "○"
-            strip.append(f'<span style="color:{c};">{mark} {ph.upper()}</span>')
-        if finished:
-            fin = C.GREEN if status == "done" else (C.RED if status == "failed" else C.ACC2)
-            strip.append(f'<span style="color:{fin};"><b>● {e(status.upper())}</b></span>')
 
-        parts = [f'<div style="color:{C.TEXT}; font-family:Courier New;">',
-                 f'<div style="color:{C.TEXT_DIM};">{"  ".join(strip)}'
-                 f'&nbsp;&nbsp;·&nbsp;&nbsp;{took:.0f}s</div>',
-                 f'<div style="margin-top:6px;"><span style="color:{C.TEXT_DIM};">'
-                 f'REQUEST&nbsp;</span>{e(job.get("request", ""))}</div>']
+        parts = [f'<div style="color:{C.TEXT}; font-family:{DISPLAY_CSS}; font-size:13px; line-height:1.5;">']
+        if job.get("request"):
+            parts.append(
+                f'<div style="font-size:14px; font-weight:600; color:{C.TEXT}; margin-bottom:10px;">'
+                f'{e(job.get("request", ""))}</div>'
+            )
+
+        # Vertical activity timeline using actual phase events only.
+        parts.append('<table cellspacing="0" cellpadding="2" width="100%">')
+        for i, ph in enumerate(phases):
+            if i < here or (finished and status == "done"):
+                dot, badge, bcol, tcol = "●", "Completed", C.GREEN, C.TEXT
+            elif i == here:
+                if finished and status in ("failed", "cancelled"):
+                    dot, badge, bcol, tcol = "●", status.capitalize(), C.RED, C.RED
+                else:
+                    dot, badge, bcol, tcol = "●", "Running", C.PRI, C.TEXT
+            else:
+                dot, badge, bcol, tcol = "○", "Pending", C.MUTED, C.TEXT_DIM
+            parts.append(
+                f'<tr>'
+                f'<td width="20" style="color:{bcol}; font-size:12px;">{dot}</td>'
+                f'<td width="92" style="color:{bcol}; font-size:12px; font-weight:500;">{badge}</td>'
+                f'<td style="color:{tcol}; font-size:13px;">{e(ph.capitalize())}</td>'
+                f'</tr>'
+            )
+        parts.append('</table>')
+
         if job.get("summary"):
             parts.append(
-                f'<div style="color:{C.WHITE}; border-left:2px solid {C.PRI};'
-                f' padding-left:8px; margin:8px 0;">{e(job["summary"])}</div>')
+                f'<div style="color:{C.TEXT}; border-left:2px solid {C.PRI};'
+                f' padding-left:10px; margin:10px 0;">{e(job["summary"])}</div>'
+            )
         files = job.get("files") or {}
         if files:
-            parts.append(f'<div style="color:{C.TEXT_DIM}; margin-top:4px;">FILES</div>')
+            parts.append(f'<div style="color:{C.MUTED}; font-size:12px; margin-top:10px; font-weight:600;">Files</div>')
             for path, f in files.items():
                 cname, mark = self._JOB_STATES.get(f.get("state", ""), ("TEXT_DIM", "·"))
                 verb = "new " if f.get("action") == "create" else ""
                 parts.append(
-                    f'<div><span style="color:{col(cname)};">{mark}</span>&nbsp;'
-                    f'<span style="color:{C.WHITE};">{e(path)}</span>&nbsp;'
-                    f'<span style="color:{C.TEXT_DIM};">{verb}{e(f.get("what", ""))[:110]}'
-                    f'</span></div>')
-        # Newest first, so the latest step sits under the plan and the whole
-        # state of the job is visible without scrolling in a 220-pixel panel.
+                    f'<div style="margin-top:2px;"><span style="color:{col(cname)};">{mark}</span>&nbsp;&nbsp;'
+                    f'<span style="color:{C.TEXT};">{e(path)}</span>&nbsp;&nbsp;'
+                    f'<span style="color:{C.TEXT_MED}; font-size:12px;">{verb}{e(f.get("what", ""))[:110]}'
+                    f'</span></div>'
+                )
         steps = job.get("steps") or []
         if steps:
-            parts.append(f'<div style="color:{C.TEXT_DIM}; margin-top:8px;">'
-                         f'STEPS — newest first</div>')
+            parts.append(f'<div style="color:{C.MUTED}; font-size:12px; margin-top:10px; font-weight:600;">Activity details</div>')
             for t, msg in reversed(steps[-14:]):
-                parts.append(f'<div><span style="color:{C.TEXT_DIM};">{float(t):6.1f}s'
-                             f'</span>&nbsp;{e(msg)}</div>')
+                parts.append(
+                    f'<div style="font-size:12px; margin-top:2px;"><span style="color:{C.TEXT_DIM};">'
+                    f'{float(t):5.1f}s</span>&nbsp;&nbsp;{e(msg)}</div>'
+                )
         parts.append("</div>")
 
-        # Only the app's own label is upper-cased — the folder name after the
-        # dash is the user's, in their language (see _show_content).
-        title = (f"CODE AGENT — {job.get('folder', '')} · {job.get('model', '')}")[:48]
+        folder = str(job.get("folder") or "").strip()
+        model = str(job.get("model") or "").strip()
+        suffix = " · ".join(x for x in (folder, model) if x)
+        title = f"Coding task — {suffix}" if suffix else "Coding task"
         first = self._content_title_lbl.text() != title
-        self._content_title_lbl.setText(title)
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._content_title_lbl.setText(title[:64])
+        self._content_ts_lbl.setText(f"{took:.0f}s")
         bar = self._content_display.verticalScrollBar()
         keep = 0 if first else bar.value()
         self._content_display.setHtml("".join(parts))
-        # setHtml jumps to the top; put the reader back where they were.
         bar.setValue(keep)
+        if hasattr(self._content_panel, "set_actions"):
+            acts = []
+            if not finished and self.on_interrupt:
+                acts.append(action("Cancel task", self._do_interrupt, kind="danger",
+                                   icon="stop", height=30))
+            self._content_panel.set_actions(acts)
         if first:
             self.hud.glance(0.0, -0.85, hold=1.3)
-        self._reveal_below_hud(self._content_panel, 260)
+        self._content_panel.setMaximumHeight(240)
+        self._reveal_below_hud(self._content_panel, 210)
+        self._refresh_workspace()
 
     # ── document review ──────────────────────────────────────────────────────
     # Rendered as rich text into the content panel that already exists, rather
@@ -2156,14 +3313,14 @@ class MainWindow(QMainWindow):
         return b
 
     def _build_quiz_panel(self) -> QWidget:
-        w = HoloPanel("QUIZ", "")
+        w = ModernPanel("Quiz", "")
         w.setObjectName("QuizPanel")
         w.hide()
         self._quiz_title_lbl = PanelText(w, "title")
         self._quiz_count_lbl = PanelText(w, "code")
 
-        quit_btn = IconButton("close", 22)
-        quit_btn.setToolTip("Dismiss")
+        quit_btn = IconButton("close", 28, colour="TEXT_MED", radius=8)
+        quit_btn.setToolTip("Dismiss quiz")
         quit_btn.clicked.connect(self._hide_quiz)
         w.add_header_widget(quit_btn)
 
@@ -2387,7 +3544,7 @@ class MainWindow(QMainWindow):
         self._fs_btn.clicked.connect(self._toggle_fullscreen)
         dock.finish()
         self._status_strip = dock
-        dock.set_right("F4 MUTE  ·  F11 FULLSCREEN  ·  ESC INTERRUPT")
+        dock.set_shortcuts((("F4", "MUTE"), ("F11", "FULLSCREEN"), ("ESC", "INTERRUPT")))
         self._refresh_status_strip()
         return dock
 
@@ -2400,39 +3557,11 @@ class MainWindow(QMainWindow):
                           ("tasks", "_tasks_panel")):
             if hasattr(self, name):
                 out.append((key, getattr(self, name), "left"))
-        for name in ("_comm_panel", "_cmd_panel"):
-            if hasattr(self, name):
-                out.append(("", getattr(self, name), "right"))
         return out
 
     def _update_connectors(self) -> None:
-        try:
-            root = self.centralWidget()
-            if not isinstance(root, HudRoot):
-                return
-            hud = self.hud
-            showing = (LOOK.hud and hud.isVisible()
-                       and self._hud_cam_stack.currentWidget() is hud)
-            if not showing:
-                root.set_geometry_hints([], None)
-                hud.set_connectors([])
-                return
-            gx, gy, r = hud.core_geometry()
-            off = hud.mapTo(root, QPoint(0, 0))
-            cx, cy = gx + off.x(), gy + off.y()
-            R = r * (1.18 if hud.hud_style == "deck" else 1.05)
-            lines = []
-            for _key, panel, side in self._modules():
-                if not panel.isVisible() or panel.height() < 40:
-                    continue
-                n = panel.node_point()
-                q = panel.mapTo(root, QPoint(int(n.x()), int(n.y())))
-                lines.append(connector(QPointF(q), -1 if side == "left" else 1, cx, cy, R))
-            root.set_geometry_hints(lines, (cx, cy, r))
-            hud.set_connectors([[QPointF(pt.x() - off.x(), pt.y() - off.y()) for pt in l]
-                                for l in lines])
-        except Exception as e:
-            print(f"[HUD] lines to the core not drawn: {e}")
+        """Panel-to-core connectors are retired (flat matte); kept for callers."""
+        return
 
     def _start_boot(self) -> None:
         try:
@@ -2446,12 +3575,23 @@ class MainWindow(QMainWindow):
             print(f"[HUD] start-up build skipped: {e}")
 
     def _on_look_changed(self, key: str) -> None:
+        if key == "appearance":
+            old = current_palette()
+            set_appearance(LOOK["appearance"], _read_full_config().get("ui_color", ""))
+            retheme_all_widgets(old, current_palette())
+            # Refresh code syntax highlighters so tokens re-colour immediately.
+            if hasattr(self, "_chat"):
+                from gui.message import CodeHighlighter
+                for ed in self._chat.findChildren(QWidget):
+                    hl = getattr(ed, "_highlighter", None)
+                    if isinstance(hl, CodeHighlighter):
+                        hl.refresh_palette()
         self._fit_side_columns()
+        self._apply_look_modules()
         root = self.centralWidget()
         root.update()
         for w in root.findChildren(QWidget):
             w.update()
-        QTimer.singleShot(0, self._update_connectors)
 
     def _open_appearance(self) -> None:
         if self._appearance_overlay is not None:
@@ -2484,8 +3624,9 @@ class MainWindow(QMainWindow):
     def _set_hud_style(self, style: str) -> None:
         from memory.config_manager import save_hud_style
         save_hud_style(style)
-        self.hud.hud_style = style
-        self.hud.update()
+        self.hud.set_hud_style(style, animate=LOOK.motion > 0)
+        if hasattr(self, "_style_switch"):
+            self._style_switch.set_current(style, animate=LOOK.motion > 0)
         self._refresh_hud_btn()
         QTimer.singleShot(0, self._update_connectors)
 
@@ -2498,6 +3639,26 @@ class MainWindow(QMainWindow):
             self._log.append_log(f"ERR: Colour not saved — {e}")
         self._on_look_changed("accent")
 
+    def _browse_file(self, *_a):
+        """Paperclip button: reuse the existing file/folder picker."""
+        if hasattr(self, "_drop_zone"):
+            self._drop_zone._browse()
+
+    def _fit_chat_dock(self, chip_visible: bool) -> None:
+        if hasattr(self, "_chat_dock"):
+            self._chat_dock.updateGeometry()
+
+    def _clear_file(self, *_a):
+        """Remove the attached file from the chip and the picker state."""
+        self._current_file = None
+        if hasattr(self, "_drop_zone"):
+            self._drop_zone.clear_file()
+        if hasattr(self, "_file_chip"):
+            self._file_chip.hide()
+        self._fit_chat_dock(False)
+        if hasattr(self, "_input"):
+            self._input.setFocus()
+
     def _on_file_selected(self, path: str):
         self._current_file = path
         p    = Path(path)
@@ -2505,9 +3666,9 @@ class MainWindow(QMainWindow):
         icon, _ = _FILE_ICONS.get(cat, _FILE_ICONS["unknown"])
         if cat == "folder":
             n = self._drop_zone._folder_files
-            self._file_hint.setText(
-                f"{icon}  {p.name}  ·  {n} files  ·  Tell {self._assistant_name} "
-                f"what to change in it")
+            self._file_chip_lbl.setText(f"{p.name}  ·  {n} files")
+            self._file_chip.show()
+            self._fit_chat_dock(True)
             self._log.append_log(f"FOLDER: {p.name} ({n} files) loaded")
             if self.on_text_command:
                 msg = (
@@ -2522,7 +3683,9 @@ class MainWindow(QMainWindow):
                                  daemon=True).start()
             return
         size = _fmt_size(p.stat().st_size)
-        self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
+        self._file_chip_lbl.setText(f"{p.name}  ·  {size}")
+        self._file_chip.show()
+        self._fit_chat_dock(True)
         self._log.append_log(f"FILE: {p.name} ({size}) loaded")
         if self.on_text_command:
             msg = (
@@ -2650,7 +3813,7 @@ class MainWindow(QMainWindow):
     def _update_autostart_btn(self, enabled: bool):
         if not hasattr(self, '_autostart_btn'):
             return
-        self._autostart_btn.setText("◉  AUTO-START: ON" if enabled else "◉  AUTO-START: OFF")
+        self._autostart_btn.setText("Auto-start: On" if enabled else "Auto-start: Off")
         self._autostart_btn.setStyleSheet(btn_css("on" if enabled else "off"))
 
     def _set_unlock_pin(self):
@@ -2728,17 +3891,17 @@ class MainWindow(QMainWindow):
         _on, _off = btn_css("on"), btn_css("off")
         self._wake_btn.setEnabled(True)
         if not st["ready"]:
-            self._wake_btn.setText("⬇  WAKE WORD: DOWNLOAD")
+            self._wake_btn.setText("Wake word: Download")
             self._wake_btn.setStyleSheet(_off)
             self._wake_sleep_btn.hide()
         elif st["enabled"]:
-            self._wake_btn.setText("🎙  WAKE WORD: ON")
+            self._wake_btn.setText("Wake word: On")
             self._wake_btn.setStyleSheet(_on)
             self._wake_sleep_btn.show()
-            self._wake_sleep_btn.setText("😴  SLEEP NOW" if st["awake"] else "👂  WAKE NOW")
+            self._wake_sleep_btn.setText("Sleep now" if st["awake"] else "Wake now")
             self._wake_sleep_btn.setStyleSheet(_off)
         else:
-            self._wake_btn.setText("🎙  WAKE WORD: OFF")
+            self._wake_btn.setText("Wake word: Off")
             self._wake_btn.setStyleSheet(_off)
             self._wake_sleep_btn.hide()
 
@@ -2750,8 +3913,8 @@ class MainWindow(QMainWindow):
         from memory.config_manager import get_push_to_talk_enabled
 
         ptt = get_push_to_talk_enabled()
-        self._ptt_btn.setText(f"🎚  PUSH-TO-TALK: {chord_label()}" if ptt
-                              else "🎚  PUSH-TO-TALK: OFF")
+        self._ptt_btn.setText(f"Push-to-talk: {chord_label()}" if ptt
+                              else "Push-to-talk: Off")
         self._ptt_btn.setStyleSheet(btn_css("on" if ptt else "off"))
         self._ptt_btn.setToolTip(
             "Microphone stays closed until you hold the key — nothing is sent "
@@ -2763,33 +3926,41 @@ class MainWindow(QMainWindow):
         style = get_hud_style()
         # None of them is "off", so all read as active — this is a choice
         # between looks, not a switch with a disabled side. Each tap moves on.
-        self._hud_btn.setText({"face": "🧑  HUD: ANIMATED FACE", "core": "◉  HUD: REACTOR CORE"}
-                              .get(style, "◎  HUD: DECK CORE"))
+        self._hud_btn.setText({
+            "face": "Style: Animated avatar",
+            "orb": "Style: Living orb",
+            "core": "Style: Reactor core",
+        }.get(style, "Style: Deck core"))
         self._hud_btn.setStyleSheet(btn_css("choice"))
         self._hud_btn.setToolTip({
             "face": "An animated head that speaks your words and shows what JARVIS is "
-                    "doing. Tap to switch to the reactor core.",
+                    "doing. Tap to switch to the living orb.",
+            "orb": "A fluid, glass-like orb that breathes and reacts smoothly to audio. "
+                   "Tap to switch to the deck core.",
             "core": "A 3-D reactor core that turns with the state and moves with your "
-                    "voice. Tap to switch to the deck core.",
+                    "voice. Tap to switch to the animated avatar.",
         }.get(style, "Rings around the voice: cyan while listening, amber while speaking. "
-                     "Tap to switch to the animated head."))
+                     "Tap to switch to the reactor core."))
 
     def _toggle_hud_style(self):
-        """Swap the centrepiece. Both objects stay in memory, so the change is
+        """Swap the centrepiece. All objects stay in memory, so the change is
         instant and switching back costs nothing."""
         from memory.config_manager import HUD_STYLES, get_hud_style, save_hud_style
         now = get_hud_style()
-        want = HUD_STYLES[(HUD_STYLES.index(now) + 1) % len(HUD_STYLES)] if now in HUD_STYLES else "deck"
+        want = HUD_STYLES[(HUD_STYLES.index(now) + 1) % len(HUD_STYLES)] if now in HUD_STYLES else "orb"
         save_hud_style(want)
         try:
-            self.hud.hud_style = want
-            self.hud.update()
+            self.hud.set_hud_style(want, animate=LOOK.motion > 0)
+            if hasattr(self, "_style_switch"):
+                self._style_switch.set_current(want, animate=LOOK.motion > 0)
         except Exception:
             pass
         self._refresh_hud_btn()
-        self._log.append_log({"face": "SYS: HUD switched to the animated face.",
-                              "core": "SYS: HUD switched to the reactor core."}.get(
-                                  want, "SYS: HUD switched to the deck core."))
+        self._log.append_log({
+            "face": "SYS: HUD switched to the animated avatar.",
+            "orb": "SYS: HUD switched to the living orb.",
+            "core": "SYS: HUD switched to the reactor core.",
+        }.get(want, "SYS: HUD switched to the deck core."))
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,
@@ -2895,7 +4066,7 @@ class MainWindow(QMainWindow):
     def _update_brief_btn(self, enabled: bool):
         if not hasattr(self, '_brief_btn'):
             return
-        self._brief_btn.setText("☀  MORNING BRIEF: ON" if enabled else "☀  MORNING BRIEF: OFF")
+        self._brief_btn.setText("Morning brief: On" if enabled else "Morning brief: Off")
         self._brief_btn.setStyleSheet(btn_css("on" if enabled else "off"))
 
     def _open_customize(self):
@@ -2907,7 +4078,7 @@ class MainWindow(QMainWindow):
                 pass
         cw = self.centralWidget()
         ov = CustomizeOverlay(
-            cfg.get("assistant_name", "JARVIS") or "JARVIS",
+            cfg.get("assistant_name", "Veridic 1.0") or "Veridic 1.0",
             cfg.get("user_name", ""),
             cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
             cfg.get("voice_name", ""),
@@ -2927,12 +4098,20 @@ class MainWindow(QMainWindow):
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
-        self._assistant_name = name.strip() or "JARVIS"
+        self._assistant_name = name.strip() or "Veridic 1.0"
         display = self._assistant_name.upper()
-        self.setWindowTitle(f"{display} — {APP_VERSION}")
-        self._title_lbl.setText(display)
+        self.setWindowTitle(APP_VERSION if display == APP_VERSION else f"{display} — {APP_VERSION}")
+        self._nav_rail.brand.setText(self._assistant_name)
+        self._user_name = user_name.strip()
+        if hasattr(self, "_input"):
+            self._input.setPlaceholderText(f"Ask {self._assistant_name} anything...")
+        self._tick_clock()
         self._title_lbl.setToolTip(self._subtitle(display))
         self._log._ai_name_lc = self._assistant_name.lower()
+        if hasattr(self, "_chat"):
+            self._chat._ai_name_lc = self._assistant_name.lower()
+        if hasattr(self, "_sys_log"):
+            self._sys_log._ai_name_lc = self._assistant_name.lower()
         self.hud._assistant_name = display
 
         color_changed = False
@@ -2978,7 +4157,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "AttendancePanel")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3004,9 +4184,13 @@ class MainWindow(QMainWindow):
     def _show_popup(self, ov, w: int | None = None, h: int | None = None) -> None:
         """Show a pop-up: the others close, the drawers close, and it is
         fitted between the header and the dock - now and on every resize."""
+        if self._mode == "floating":
+            self._toggle_float()
         self._close_popups(keep=ov)
         self._close_setup()
         self._close_controls()
+        if hasattr(self, "_notice_popover"):
+            self._notice_popover.hide()
         if w is None or h is None:
             ov.adjustSize()
             hint = ov.sizeHint()
@@ -3091,6 +4275,8 @@ class MainWindow(QMainWindow):
     # ── Irreversible-action confirmation ─────────────────────────────────────
 
     def _show_confirm_banner(self, title: str, detail: str):
+        if getattr(self, "_settings_dialog", None):
+            self._settings_dialog.reject()
         self._hide_confirm_banner()
         ov = ConfirmBanner(title, detail, parent=self.centralWidget())
         ov.answered.connect(self._on_confirm_answered)
@@ -3158,9 +4344,28 @@ class MainWindow(QMainWindow):
 
     # ────────────────────────────────────────────────────────────────────────────
 
+    def _escape(self):
+        if self._restricted_overlay():
+            return
+        for widget in self._popups():
+            if widget.isVisible():
+                self._close_popups()
+                return
+        if self._notice_popover.isVisible():
+            self._notice_popover.hide()
+        elif self._quick_drawer.isVisible() or self._ctrl_drawer.isVisible():
+            self._close_setup()
+            self._close_controls()
+        else:
+            self._do_interrupt()
+
     def _do_interrupt(self):
         if self.on_interrupt:
             self.on_interrupt()
+            self.hud._visemes = None
+            self.hud._vis_i = None
+        if hasattr(self, "_interrupt_btn"):
+            self._interrupt_btn.setChecked(bool(self.hud.speaking))
 
     def _toggle_mute(self):
         # A deliberate press settles the question: whatever the video did, or is
@@ -3183,25 +4388,47 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: Microphone active." + (f" {note}" if note else ""))
 
     def _style_mute_btn(self):
-        if self._muted:
-            self._mute_btn.set_look("mic_off", "MIC MUTED", "MUTED_C")
-        else:
-            self._mute_btn.set_look("mic", "MIC ACTIVE", "GREEN")
+        if hasattr(self, "_mute_btn"):
+            if self._muted:
+                self._mute_btn.set_look("mic_off", "", "RED", filled=True)
+            else:
+                self._mute_btn.set_look("mic", "", "GREEN", filled=False)
+        if hasattr(self, "_voice_dock"):
+            busy = self.hud.state in ("SPEAKING", "THINKING", "PROCESSING")
+            self._voice_dock.sync_state(self._muted, busy)
         self._refresh_status_strip()
 
     def _send(self):
         txt = self._input.text().strip()
-        if not txt: return
+        if not txt:
+            return
+        if not self.on_text_command:
+            self._show_notice("Assistant unavailable", "Connect an AI provider in Settings to send this message.", "warning")
+            return
         self._input.clear()
+        self._sync_composer_actions()
+        self._chat_open = True
+        self._chat_unread = 0
         self._log.append_log(f"You: {txt}")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
 
     def _apply_state(self, state: str):
+        if self.hud.speaking and state != "SPEAKING":
+            self.hud._visemes = None
+            self.hud._vis_i = None
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
         if hasattr(self, "_state_chip"):
-            self._state_chip.set_state(state)
+            self._state_chip.set_state("MUTED" if self._muted else state)
+        busy = state in ("SPEAKING", "THINKING", "PROCESSING")
+        if hasattr(self, "_voice_dock"):
+            self._voice_dock.sync_state(self._muted, busy)
+        self._sync_composer_actions()
+
+    def _apply_caption(self, text: str):
+        self.hud.set_caption(text)
+        self._chat.set_partial(text if self._mode == "assistant" else "")
 
     def _check_config(self) -> bool:
         d = _read_full_config()
@@ -3240,7 +4467,7 @@ class MainWindow(QMainWindow):
             self._overlay.hide()
             self._overlay = None
         self._apply_state("LISTENING")
-        self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
+        self._assistant_name = _read_full_config().get("assistant_name", "Veridic 1.0") or "Veridic 1.0"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 
 

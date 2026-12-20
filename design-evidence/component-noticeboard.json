@@ -1,0 +1,329 @@
+{
+  "root": {
+    "class": "NoticeBoard",
+    "objectName": "NoticeBoard",
+    "selectorNote": "MainWindow._notice_board (NoticeBoard in gui/notice_board.py)",
+    "geometry": {
+      "x": 680,
+      "y": 64,
+      "w": 290,
+      "h": 109
+    },
+    "layout": {
+      "margins": [
+        8,
+        6,
+        8,
+        8
+      ],
+      "spacing": 6
+    },
+    "maximumHeightPx": 109,
+    "styleSheet": "#NoticeBoard { background: #17171d; border: 1px solid #8a6d3b; }"
+  },
+  "header": {
+    "text": "NOTICES",
+    "position": "top of the right rail",
+    "label": {
+      "text": "NOTICES",
+      "geometry": {
+        "x": 688,
+        "y": 70,
+        "w": 62,
+        "h": 12
+      },
+      "font": {
+        "requestedFamilies": [
+          "Bahnschrift",
+          "Arial Narrow",
+          "Segoe UI",
+          "SF Pro Display",
+          "Helvetica Neue",
+          "Noto Sans",
+          "DejaVu Sans"
+        ],
+        "resolvedFamily": "Bahnschrift",
+        "pixelSize": 12,
+        "pointSize": -1.0,
+        "weight": 600,
+        "italic": false,
+        "letterSpacingPx": 2.19
+      },
+      "styleSheet": "color: #ece3cb; background: transparent;",
+      "colour": "#ece3cb"
+    },
+    "countLabel": {
+      "text": "1 NEW",
+      "geometry": {
+        "x": 932,
+        "y": 70,
+        "w": 30,
+        "h": 12
+      },
+      "font": {
+        "requestedFamilies": [
+          "Cascadia Mono",
+          "Consolas",
+          "SF Mono",
+          "Menlo",
+          "DejaVu Sans Mono",
+          "Courier New"
+        ],
+        "resolvedFamily": "Consolas",
+        "pixelSize": 10,
+        "pointSize": -1.0,
+        "weight": 400,
+        "italic": false,
+        "letterSpacingPx": 0.0
+      },
+      "styleSheet": "color: #e8a33d; background: transparent;",
+      "colour": "#e8a33d"
+    }
+  },
+  "emptyState": {
+    "text": "Nothing needs you right now",
+    "geometry": {
+      "x": 688,
+      "y": 106,
+      "w": 274,
+      "h": 23
+    },
+    "font": {
+      "requestedFamilies": [
+        "Georgia",
+        "Times New Roman",
+        "DejaVu Serif"
+      ],
+      "resolvedFamily": "Georgia",
+      "pixelSize": 15,
+      "pointSize": 11.0,
+      "weight": 400,
+      "italic": true,
+      "letterSpacingPx": 0.0
+    },
+    "visible": false,
+    "colour": "#8b8474"
+  },
+  "scroll": {
+    "geometry": {
+      "x": 688,
+      "y": 95,
+      "w": 274,
+      "h": 70
+    },
+    "maximumHeightPx": 70,
+    "rowGeometry": [
+      32,
+      32
+    ],
+    "rowsInViewport": 2
+  },
+  "rows": [
+    {
+      "title": "Build finished",
+      "unread": true,
+      "expanded": false,
+      "geometry": {
+        "x": 688,
+        "y": 95,
+        "w": 274,
+        "h": 32
+      },
+      "layout": {
+        "margins": [
+          8,
+          6,
+          6,
+          6
+        ],
+        "spacing": 3
+      },
+      "titleLabel": {
+        "text": "Build finished",
+        "geometry": {
+          "x": 699,
+          "y": 102,
+          "w": 201,
+          "h": 18
+        },
+        "font": {
+          "requestedFamilies": [
+            "Georgia",
+            "Times New Roman",
+            "DejaVu Serif"
+          ],
+          "resolvedFamily": "Georgia",
+          "pixelSize": 15,
+          "pointSize": 11.0,
+          "weight": 400,
+          "italic": true,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #faf5e9; background: transparent;",
+        "colour": "#faf5e9"
+      },
+      "timeLabel": {
+        "text": "15:47",
+        "geometry": {
+          "x": 906,
+          "y": 102,
+          "w": 25,
+          "h": 18
+        },
+        "font": {
+          "requestedFamilies": [
+            "Cascadia Mono",
+            "Consolas",
+            "SF Mono",
+            "Menlo",
+            "DejaVu Sans Mono",
+            "Courier New"
+          ],
+          "resolvedFamily": "Consolas",
+          "pixelSize": 9,
+          "pointSize": -1.0,
+          "weight": 400,
+          "italic": false,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #8b8474; background: transparent;",
+        "colour": "#8b8474"
+      },
+      "bodyLabel": {
+        "text": "The coding task 'refactor theme tokens' passed its checks.",
+        "geometry": {
+          "x": 688,
+          "y": 95,
+          "w": 640,
+          "h": 480
+        },
+        "font": {
+          "requestedFamilies": [
+            "Bahnschrift",
+            "Arial Narrow",
+            "Segoe UI",
+            "SF Pro Display",
+            "Helvetica Neue",
+            "Noto Sans",
+            "DejaVu Sans"
+          ],
+          "resolvedFamily": "Bahnschrift",
+          "pixelSize": 12,
+          "pointSize": -1.0,
+          "weight": 400,
+          "italic": false,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #c4bba6; background: transparent;",
+        "visible": false
+      },
+      "styleSheet": "#NoticeRow { background: #26241f; border: 1px solid #8a6d3b; border-left: 3px solid #e63b2e; }"
+    },
+    {
+      "title": "Morning briefing",
+      "unread": false,
+      "expanded": false,
+      "geometry": {
+        "x": 688,
+        "y": 131,
+        "w": 274,
+        "h": 32
+      },
+      "layout": {
+        "margins": [
+          8,
+          6,
+          6,
+          6
+        ],
+        "spacing": 3
+      },
+      "titleLabel": {
+        "text": "Morning briefing",
+        "geometry": {
+          "x": 699,
+          "y": 138,
+          "w": 201,
+          "h": 18
+        },
+        "font": {
+          "requestedFamilies": [
+            "Georgia",
+            "Times New Roman",
+            "DejaVu Serif"
+          ],
+          "resolvedFamily": "Georgia",
+          "pixelSize": 15,
+          "pointSize": 11.0,
+          "weight": 400,
+          "italic": true,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #c4bba6; background: transparent;",
+        "colour": "#c4bba6"
+      },
+      "timeLabel": {
+        "text": "15:47",
+        "geometry": {
+          "x": 906,
+          "y": 138,
+          "w": 25,
+          "h": 18
+        },
+        "font": {
+          "requestedFamilies": [
+            "Cascadia Mono",
+            "Consolas",
+            "SF Mono",
+            "Menlo",
+            "DejaVu Sans Mono",
+            "Courier New"
+          ],
+          "resolvedFamily": "Consolas",
+          "pixelSize": 9,
+          "pointSize": -1.0,
+          "weight": 400,
+          "italic": false,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #8b8474; background: transparent;",
+        "colour": "#8b8474"
+      },
+      "bodyLabel": {
+        "text": "Three headlines from your sources are ready.",
+        "geometry": {
+          "x": 688,
+          "y": 131,
+          "w": 640,
+          "h": 480
+        },
+        "font": {
+          "requestedFamilies": [
+            "Bahnschrift",
+            "Arial Narrow",
+            "Segoe UI",
+            "SF Pro Display",
+            "Helvetica Neue",
+            "Noto Sans",
+            "DejaVu Sans"
+          ],
+          "resolvedFamily": "Bahnschrift",
+          "pixelSize": 12,
+          "pointSize": -1.0,
+          "weight": 400,
+          "italic": false,
+          "letterSpacingPx": 0.0
+        },
+        "styleSheet": "color: #c4bba6; background: transparent;",
+        "visible": false
+      },
+      "styleSheet": "#NoticeRow { background: #17171d; border: 1px solid #33302a; border-left: 3px solid #4a4436; }"
+    }
+  ],
+  "limits": {
+    "maxNotices": 50,
+    "titleMaxChars": 64,
+    "bodyMaxChars": 2000,
+    "boardMaximumHeightPx": 109
+  }
+}

@@ -1,0 +1,334 @@
+{
+  "dataset": "C:\\Users\\admin\\AppData\\Local\\Temp\\facesdata\\dataset\\faces",
+  "people_total": 9,
+  "enrolled": [
+    "Aamir",
+    "Ajay",
+    "Akshay",
+    "Alia",
+    "Amitabh",
+    "Deepika"
+  ],
+  "non_enrolled": [
+    "Disha",
+    "Farhan",
+    "Ileana"
+  ],
+  "models": {
+    "detector": "yunet",
+    "recognizer": "sface",
+    "providers": [
+      "CPUExecutionProvider"
+    ]
+  },
+  "assumptions": {
+    "camera_hfov_deg": 65.0,
+    "camera_width_px": 1920,
+    "real_face_width_m": 0.16
+  },
+  "enrollment": {
+    "Aamir": {
+      "status": "done",
+      "templates": 8,
+      "rejected": 0
+    },
+    "Ajay": {
+      "status": "done",
+      "templates": 8,
+      "rejected": 0
+    },
+    "Akshay": {
+      "status": "done",
+      "templates": 8,
+      "rejected": 0
+    },
+    "Alia": {
+      "status": "done",
+      "templates": 8,
+      "rejected": 0
+    },
+    "Amitabh": {
+      "status": "done",
+      "templates": 8,
+      "rejected": 0
+    },
+    "Deepika": {
+      "status": "done",
+      "templates": 7,
+      "rejected": 1
+    }
+  },
+  "detection_by_width": {
+    "24": {
+      "trials": 12,
+      "full": 8,
+      "tiled": 9,
+      "quality_ok": 0,
+      "correct": 0,
+      "genuine": 0
+    },
+    "32": {
+      "trials": 12,
+      "full": 10,
+      "tiled": 11,
+      "quality_ok": 0,
+      "correct": 0,
+      "genuine": 0
+    },
+    "40": {
+      "trials": 12,
+      "full": 10,
+      "tiled": 12,
+      "quality_ok": 0,
+      "correct": 0,
+      "genuine": 0
+    },
+    "48": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 0,
+      "correct": 0,
+      "genuine": 0
+    },
+    "56": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 4,
+      "correct": 4,
+      "genuine": 4
+    },
+    "64": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 11,
+      "correct": 11,
+      "genuine": 11
+    },
+    "80": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 12,
+      "correct": 12,
+      "genuine": 12
+    },
+    "96": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 12,
+      "correct": 12,
+      "genuine": 12
+    },
+    "128": {
+      "trials": 12,
+      "full": 12,
+      "tiled": 12,
+      "quality_ok": 12,
+      "correct": 12,
+      "genuine": 12
+    }
+  },
+  "verification": {
+    "genuine_probes": 51,
+    "impostor_probes": 70,
+    "genuine_min_max_mean": [
+      0.509,
+      0.8601,
+      0.664
+    ],
+    "impostor_min_max_mean": [
+      0.1761,
+      0.4354,
+      0.3
+    ],
+    "roc": [
+      {
+        "threshold": 0.2,
+        "FAR": 0.9429,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.235,
+        "FAR": 0.8429,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.27,
+        "FAR": 0.6429,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.305,
+        "FAR": 0.4714,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.34,
+        "FAR": 0.2714,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.375,
+        "FAR": 0.1286,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.41,
+        "FAR": 0.0286,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.445,
+        "FAR": 0.0,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.48,
+        "FAR": 0.0,
+        "FRR": 0.0
+      },
+      {
+        "threshold": 0.515,
+        "FAR": 0.0,
+        "FRR": 0.0196
+      },
+      {
+        "threshold": 0.55,
+        "FAR": 0.0,
+        "FRR": 0.1373
+      },
+      {
+        "threshold": 0.585,
+        "FAR": 0.0,
+        "FRR": 0.1961
+      },
+      {
+        "threshold": 0.62,
+        "FAR": 0.0,
+        "FRR": 0.3333
+      },
+      {
+        "threshold": 0.655,
+        "FAR": 0.0,
+        "FRR": 0.3922
+      },
+      {
+        "threshold": 0.69,
+        "FAR": 0.0,
+        "FRR": 0.5686
+      },
+      {
+        "threshold": 0.725,
+        "FAR": 0.0,
+        "FRR": 0.8431
+      },
+      {
+        "threshold": 0.76,
+        "FAR": 0.0,
+        "FRR": 0.9216
+      },
+      {
+        "threshold": 0.795,
+        "FAR": 0.0,
+        "FRR": 0.9216
+      },
+      {
+        "threshold": 0.83,
+        "FAR": 0.0,
+        "FRR": 0.9412
+      },
+      {
+        "threshold": 0.865,
+        "FAR": 0.0,
+        "FRR": 1.0
+      }
+    ],
+    "zero_far_point": {
+      "threshold": 0.445,
+      "FAR": 0.0,
+      "FRR": 0.0
+    },
+    "config_threshold": 0.5,
+    "at_config_threshold": {
+      "threshold": 0.515,
+      "FAR": 0.0,
+      "FRR": 0.0196
+    },
+    "note": "FAR here is non-enrolled probes accepted as ANY enrolled person. FRR is genuine probes not accepted. Small sample (9 identities); treat as indicative."
+  },
+  "latency_ms": {
+    "detect_full_1080p": {
+      "p50": 641.67,
+      "p95": 1128.29
+    },
+    "detect_full_plus_all_tiles_1080p": {
+      "p50": 1034.1,
+      "p95": 1349.99
+    },
+    "quality": {
+      "p50": 0.42,
+      "p95": 0.88
+    },
+    "align": {
+      "p50": 0.78,
+      "p95": 2.76
+    },
+    "embed_1": {
+      "p50": 449.22,
+      "p95": 671.98
+    },
+    "match": {
+      "p50": 0.14,
+      "p95": 0.55
+    }
+  },
+  "max_reliable": {
+    "min_face_width_px_for_detection_recall_ge_90pct": 32,
+    "min_face_width_px_for_quality_and_correct_id_ge_90pct": 64,
+    "config_min_face_px": 48,
+    "range_estimate_m_at_reliable_width": 3.77,
+    "range_formula": "distance_m = focal_px * real_face_width_m / face_width_px; focal_px = (1920/2)/tan(HFOV/2); assumed HFOV 65 deg, face width 0.16 m, 1920 px frame. NOT a measured distance."
+  },
+  "end_to_end": {
+    "1": {
+      "requested_faces": 1,
+      "detected_faces": 1,
+      "faces_detected_max": 1,
+      "end_to_end_p50_ms": 689.58,
+      "end_to_end_p95_ms": 725.94,
+      "end_to_end_fps": 1.5,
+      "note": "steady state after first sightings (tracker reuses embeddings)"
+    },
+    "10": {
+      "requested_faces": 10,
+      "detected_faces": 10,
+      "faces_detected_max": 10,
+      "end_to_end_p50_ms": 584.91,
+      "end_to_end_p95_ms": 609.77,
+      "end_to_end_fps": 1.7,
+      "note": "steady state after first sightings (tracker reuses embeddings)"
+    },
+    "30": {
+      "requested_faces": 30,
+      "detected_faces": 30,
+      "faces_detected_max": 30,
+      "end_to_end_p50_ms": 658.05,
+      "end_to_end_p95_ms": 664.71,
+      "end_to_end_fps": 1.54,
+      "note": "steady state after first sightings (tracker reuses embeddings)"
+    },
+    "60": {
+      "requested_faces": 60,
+      "detected_faces": 64,
+      "faces_detected_max": 64,
+      "end_to_end_p50_ms": 672.54,
+      "end_to_end_p95_ms": 1089.6,
+      "end_to_end_fps": 1.3,
+      "note": "steady state after first sightings (tracker reuses embeddings)"
+    }
+  }
+}

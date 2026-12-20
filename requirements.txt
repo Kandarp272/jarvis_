@@ -149,3 +149,10 @@ av>=12            # Video summarizer: reads the sound of a video file
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.
 #   pip install mediapipe
+
+# ── Optional: classroom attendance (not installed by default) ──────────────────
+# The classroom attendance plugin keeps its heavy imports lazy and is opt-in.
+# Install its inference stack yourself when you want to use it:
+#   pip install onnxruntime pyyaml
+# opencv-python is already listed above. No ONNX Runtime package is installed
+# by default; without it the plugin reports the exact pip command.

@@ -1,0 +1,29 @@
+{
+  "capturedAt": 1797589060104,
+  "screenshots": {
+    "window-empty-980x700.png": [
+      980,
+      700
+    ],
+    "window-empty-820x580.png": [
+      820,
+      580
+    ],
+    "window-empty-1400x900.png": [
+      1400,
+      900
+    ],
+    "window-populated-980x700.png": [
+      980,
+      700
+    ],
+    "window-populated-820x580.png": [
+      820,
+      580
+    ],
+    "window-content-980x700.png": [
+      980,
+      700
+    ]
+  }
+}

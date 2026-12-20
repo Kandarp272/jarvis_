@@ -1,27 +1,8 @@
 """
-Drop-in JARVIS plugin template.
+Drop-in Veridic 1.0 plugin template.
 
 Copy this file, rename it (no leading underscore), fill in PLUGIN and run().
-No other file needs to change — JARVIS discovers this automatically at startup.
-
-ONE RULE IF YOUR PLUGIN NEEDS TO ASK A MODEL SOMETHING
-    Go through `core.gemini`. Never build your own `genai.Client`.
-
-        from core import gemini
-        answer = gemini.text(prompt, tier=gemini.FAST)          # short decisions
-        answer = gemini.text(prompt, tier=gemini.SMART,         # reasoning, code
-                             timeout_ms=60_000)
-        data   = gemini.as_json(prompt, tier=gemini.SMART)      # structured reply
-        resp   = gemini.call(contents, tier=gemini.SMART)       # the full object
-
-    You get three things that are impossible to add afterwards: a deadline on
-    every call, a ladder that steps to another model when one is out of quota or
-    not answering, and — since Mark LVI — whatever provider the user configured
-    in ⚙ → ENGINE & PROVIDERS, so your plugin keeps working on Ollama or another
-    API when Gemini's text quota is gone.
-
-    A hardcoded client gets none of that and hangs forever when its one model is
-    unwell, which is the exact fault the ladder was built to end.
+No other file needs to change — Veridic 1.0 discovers this automatically at startup.
 """
 
 PLUGIN = {
@@ -44,7 +25,7 @@ PLUGIN = {
 def run(parameters: dict, player=None, session_memory=None) -> str:
     """
     parameters: dict of the args Gemini extracted, matching PLUGIN['parameters'].
-    player: the JarvisUI instance — use player.write_log(f"JARVIS: ...") to log,
+    player: the JarvisUI instance — use player.write_log(f"Veridic 1.0: ...") to log,
             same as actions/*.py. May be None.
     session_memory: reserved, usually None today (core tools mostly pass None too).
     Return a short natural-language string — this is spoken back to the user.
@@ -58,7 +39,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         return f"Sir, my_plugin failed: {e}"
     if player:
         try:
-            player.write_log(f"JARVIS: {result_text}")
+            player.write_log(f"Veridic 1.0: {result_text}")
         except Exception:
             pass
     return result_text
