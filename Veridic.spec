@@ -35,6 +35,7 @@ _CANDIDATE_HIDDEN = [
 # Include installed internal packages cleanly so dynamic plugins can import core/gui/memory/providers.
 hiddenimports: list[str] = []
 datas: list[tuple[str, str]] = [
+    (str(ROOT / "assets" / "fonts"), "assets/fonts"),
     (str(ROOT / "core" / "prompt.txt"), "core"),
     (str(ROOT / "locales"), "locales"),
     (str(ROOT / "models"), "models"),

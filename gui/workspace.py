@@ -1,4 +1,4 @@
-"""Native controls for the redesigned JARVIS desktop workspace.
+"""Native controls for the redesigned Veridic 1.0 desktop workspace.
 
 All colours come from `gui.theme.C`, all fonts from `gui.style`, and all icons
 from `gui.icons` — zero hardcoded hex literals and zero network assets.
@@ -1104,8 +1104,8 @@ class SettingsDialog(QDialog):
         super().__init__(window)
         self._win = window
         self.setWindowTitle("Settings")
-        self.resize(820, 560)
-        self.setMinimumSize(680, 460)
+        self.resize(840, 620)
+        self.setMinimumSize(680, 480)
         self.setStyleSheet(f"QDialog {{ background: {C.BG}; }}")
 
         root = QHBoxLayout(self)
@@ -1133,6 +1133,7 @@ class SettingsDialog(QDialog):
 
         pages = [
             ("General", "sliders", self._build_general),
+            ("Classroom", "board", self._build_classroom),
             ("Appearance", "look", self._build_appearance),
             ("Voice & Audio", "sound", self._build_voice),
             ("AI Providers", "network", self._build_providers),
@@ -1242,6 +1243,145 @@ class SettingsDialog(QDialog):
         shortcut_btn = action("Create desktop shortcut", self._win._create_desktop_shortcut, height=34)
         cl2.addWidget(shortcut_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(card2)
+
+    def _build_classroom(self, lay: QVBoxLayout) -> None:
+        from memory.config_manager import (
+            get_classroom_intro_on_start,
+            get_edge_rail_side,
+            get_setting,
+            get_touch_board_mode,
+            save_classroom_intro_on_start,
+            save_edge_rail_side,
+            save_setting,
+            save_touch_board_mode,
+        )
+        from core.ambient_stage import get_ambient
+        from core.telegram_n8n import get_bot_token
+
+        board = getattr(self._win, "_board", None)
+
+        # Card 1: Touch Smart Board (IFP) ergonomics
+        tcard, tl = _settings_card(
+            "Touch smart board (IFP)",
+            "Optimize controls and the chest-height Edge Rail for classroom panels.",
+        )
+        tcard.layout().setContentsMargins(16, 11, 16, 11)
+        tcard.layout().setSpacing(7)
+        touch_cb = QCheckBox("Touch IFP Mode (large controls and palm rejection)")
+        touch_cb.setFont(px_font(14))
+        touch_cb.setMinimumHeight(32)
+        touch_cb.setStyleSheet(self._check_style())
+        touch_cb.setChecked(get_touch_board_mode())
+
+        def _on_touch_toggle(on: bool) -> None:
+            flag = bool(on)
+            save_touch_board_mode(flag)
+            if board is not None and hasattr(board, "set_touch_mode"):
+                board.set_touch_mode(flag, persist=False)
+
+        touch_cb.toggled.connect(_on_touch_toggle)
+        tl.addWidget(touch_cb)
+
+        side_lbl = QLabel("Floating Edge Rail side")
+        side_lbl.setFont(px_font(12))
+        side_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        tl.addWidget(side_lbl)
+
+        def _on_side_pick(val: str) -> None:
+            side = "left" if str(val).lower() == "left" else "right"
+            save_edge_rail_side(side)
+            if board is not None and hasattr(board, "_edge_rail_side"):
+                board._edge_rail_side = side
+                if hasattr(board, "_position_edge_rail"):
+                    board._position_edge_rail()
+
+        tl.addWidget(_seg_row(
+            [("left", "Left edge"), ("right", "Right edge")],
+            get_edge_rail_side(),
+            _on_side_pick,
+        ))
+        lay.addWidget(tcard)
+
+        # Card 2: Co-teacher startup & ambient listening
+        ccard, cl = _settings_card(
+            "Co-teacher behaviour",
+            "Day-1 classroom intro and private deliberate-mistake protection.",
+        )
+        ccard.layout().setContentsMargins(16, 11, 16, 11)
+        ccard.layout().setSpacing(6)
+        intro_cb = QCheckBox("Day-1 classroom introduction on startup")
+        intro_cb.setFont(px_font(14))
+        intro_cb.setMinimumHeight(32)
+        intro_cb.setStyleSheet(self._check_style())
+        intro_cb.setChecked(get_classroom_intro_on_start())
+        intro_cb.toggled.connect(lambda on: save_classroom_intro_on_start(bool(on)))
+        cl.addWidget(intro_cb)
+
+        amb = get_ambient()
+        amb_cb = QCheckBox("Ambient Visual Stage Partner (hold possible mistakes privately)")
+        amb_cb.setFont(px_font(14))
+        amb_cb.setMinimumHeight(32)
+        amb_cb.setStyleSheet(self._check_style())
+        amb_cb.setChecked(amb.is_enabled())
+
+        def _on_ambient_toggle(on: bool) -> None:
+            amb.set_enabled(bool(on))
+            if board is not None and hasattr(board, "update_ambient_badge"):
+                board.update_ambient_badge(amb.snapshot())
+
+        amb_cb.toggled.connect(_on_ambient_toggle)
+        cl.addWidget(amb_cb)
+        lay.addWidget(ccard)
+
+        # Card 3: Telegram class chat distribution
+        tgcard, tgl = _settings_card(
+            "Telegram class delivery",
+            "Chat ID for exact-board PDFs and Exit Quiz polls (bot token stays hidden).",
+        )
+        tgcard.layout().setContentsMargins(16, 11, 16, 11)
+        tgcard.layout().setSpacing(7)
+        chat_lbl = QLabel("Telegram class chat ID")
+        chat_lbl.setFont(px_font(12))
+        chat_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        chat_in = QLineEdit(str(get_setting("telegram_chat_id", "") or ""))
+        chat_in.setPlaceholderText("e.g. -1001234567890")
+        chat_in.setFont(px_font(14))
+        chat_in.setMinimumHeight(36)
+        chat_in.setStyleSheet(input_css(8))
+
+        tg_status = QLabel()
+        tg_status.setFont(px_font(12))
+        has_token = bool(get_bot_token())
+        tg_status.setText(
+            "Bot token: Configured (ready for PDFs & quiz polls)"
+            if has_token
+            else "Bot token: Not set (add telegram_bot_token in config/api_keys.json for polls & direct PDFs)"
+        )
+        tg_status.setWordWrap(True)
+        tg_status.setStyleSheet(
+            f"color: {C.GREEN if has_token else C.TEXT_MED}; background: transparent; border: none;"
+        )
+
+        save_status = QLabel("")
+        save_status.setFont(px_font(12))
+        save_status.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
+
+        def _save_chat_id() -> None:
+            val = chat_in.text().strip()
+            save_setting("telegram_chat_id", val)
+            save_status.setText("Saved class chat ID." if val else "Cleared class chat ID.")
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        btn_row.addWidget(action("Save class chat ID", _save_chat_id, kind="primary", height=36))
+        btn_row.addWidget(save_status)
+        btn_row.addStretch(1)
+
+        tgl.addWidget(chat_lbl)
+        tgl.addWidget(chat_in)
+        tgl.addWidget(tg_status)
+        tgl.addLayout(btn_row)
+        lay.addWidget(tgcard)
 
     def _build_appearance(self, lay: QVBoxLayout) -> None:
         from gui.look import LOOK
@@ -1443,7 +1583,7 @@ class SettingsDialog(QDialog):
             kl.setFont(px_font(13))
             kl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
             vl = QLabel(v)
-            vl.setFont(px_font(13, mono=True))
+            vl.setFont(px_font(13))
             vl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
             grid.addWidget(kl, i, 0)
             grid.addWidget(vl, i, 1)
@@ -1472,7 +1612,7 @@ class SettingsDialog(QDialog):
             dl.setFont(px_font(13))
             dl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
             kl = QLabel(keys)
-            kl.setFont(px_font(12, mono=True))
+            kl.setFont(px_font(12))
             kl.setStyleSheet(
                 f"color: {C.TEXT_MED}; background: {C.PANEL2}; border: 1px solid {C.BORDER};"
                 " border-radius: 6px; padding: 2px 8px;"

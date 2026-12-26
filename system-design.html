@@ -1,0 +1,1787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veridic 1.0 — Interactive System Design</title>
+<meta name="description" content="An interactive guide to the architecture of Veridic 1.0: threads, request flow, guardrails, autonomy, and extension points.">
+<style>
+/* ============ TOKENS ============ */
+:root{
+  --bg:#0b0e12; --bg-2:#0f141b; --panel:#141a22; --panel-2:#19212b;
+  --line:#263241; --line-strong:#3a4b60;
+  --text:#eef2f6; --text-2:#a8b6c6; --muted:#7c8da1;
+  --cyan:#8fd3ff; --amber:#f4b860; --mint:#76d9b3; --violet:#b8a7ff; --red:#ff858d;
+  --cyan-rgb:143,211,255; --amber-rgb:244,184,96; --mint-rgb:118,217,179; --violet-rgb:184,167,255; --red-rgb:255,133,141;
+  --serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",monospace;
+  --maxw:1240px; --radius:18px;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth; scroll-padding-top:92px}
+body{
+  margin:0; font-family:var(--sans); color:var(--text); line-height:1.6;
+  background:
+    radial-gradient(1100px 700px at 82% -8%, rgba(var(--cyan-rgb),.10), transparent 62%),
+    radial-gradient(900px 620px at -5% 28%, rgba(var(--amber-rgb),.055), transparent 58%),
+    var(--bg);
+  -webkit-font-smoothing:antialiased; overflow-x:hidden;
+}
+::selection{background:rgba(var(--cyan-rgb),.28); color:#fff}
+a{color:inherit}
+button{font:inherit; color:inherit}
+code,pre,.mono{font-family:var(--mono)}
+img,svg{display:block}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.skip{position:fixed;left:16px;top:-60px;z-index:100;background:var(--cyan);color:#061018;padding:10px 16px;border-radius:8px;font-weight:700;text-decoration:none;transition:top .2s}
+.skip:focus{top:12px}
+:focus-visible{outline:2px solid var(--amber); outline-offset:3px; border-radius:6px}
+.wrap{width:min(var(--maxw), calc(100% - 48px)); margin-inline:auto}
+
+/* ============ PROGRESS + HEADER ============ */
+.progress{position:fixed;inset:0 0 auto 0;height:2px;z-index:90;background:transparent;pointer-events:none}
+.progress span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--amber),var(--cyan));box-shadow:0 0 12px rgba(var(--cyan-rgb),.6)}
+.site-header{
+  position:sticky;top:0;z-index:80;display:flex;align-items:center;justify-content:space-between;gap:24px;
+  padding:0 max(24px, calc((100vw - var(--maxw))/2)); min-height:66px;
+  background:rgba(11,14,18,.82); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
+  border-bottom:1px solid rgba(38,50,65,.75);
+}
+.brand{display:flex;align-items:center;gap:11px;text-decoration:none;flex-shrink:0}
+.brand svg{width:28px;height:28px}
+.brand-name{display:flex;flex-direction:column;line-height:1.1}
+.brand-name b{font:600 12px/1.2 var(--mono);letter-spacing:.14em}
+.brand-name small{font:500 9px/1.4 var(--mono);letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.site-nav{display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}
+.site-nav::-webkit-scrollbar{display:none}
+.site-nav a{
+  position:relative;white-space:nowrap;text-decoration:none;color:var(--text-2);
+  font:500 12.5px/1 var(--sans);padding:10px 12px;border-radius:8px;transition:color .2s, background .2s;
+}
+.site-nav a:hover{color:var(--text);background:rgba(255,255,255,.04)}
+.site-nav a.active{color:var(--text)}
+.site-nav a.active::after{content:"";position:absolute;left:12px;right:12px;bottom:3px;height:1.5px;background:var(--cyan);border-radius:2px;box-shadow:0 0 8px rgba(var(--cyan-rgb),.7)}
+
+/* ============ SHARED ============ */
+.section{padding:104px 0;position:relative}
+.section + .section{border-top:1px solid rgba(38,50,65,.55)}
+.section-head{display:grid;grid-template-columns:174px minmax(0,1fr);gap:20px 28px;align-items:start;margin-bottom:42px}
+.sec-no{font:600 11px/1.5 var(--mono);letter-spacing:.16em;color:var(--amber);padding-top:9px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.sec-no::after{content:"";width:26px;height:1px;background:rgba(var(--amber-rgb),.55)}
+.sec-kicker{font:600 10.5px/1.5 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);margin:0 0 12px}
+h2{font-family:var(--serif);font-weight:500;font-size:clamp(2.05rem,3.6vw,3.35rem);line-height:1.06;letter-spacing:-.025em;margin:0 0 18px;text-wrap:balance}
+h2 em{font-style:italic;color:#c9e7ff}
+.lede{font-size:16.5px;line-height:1.7;color:var(--text-2);max-width:68ch;margin:0}
+.lede code, p code, li code{font-size:.88em;color:#c4e3fb;background:rgba(var(--cyan-rgb),.075);border:1px solid rgba(var(--cyan-rgb),.14);padding:1px 6px;border-radius:6px;white-space:nowrap}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:0 20px;border-radius:10px;
+  text-decoration:none;font:600 13.5px/1 var(--sans);border:1px solid transparent;cursor:pointer;
+  transition:transform .2s var(--ease), background .2s, border-color .2s, color .2s;
+}
+.btn:hover{transform:translateY(-1px)}
+.btn-primary{background:var(--cyan);color:#061018;box-shadow:0 10px 30px -12px rgba(var(--cyan-rgb),.55)}
+.btn-primary:hover{background:#a9dfff}
+.btn-ghost{background:rgba(255,255,255,.02);border-color:var(--line-strong);color:var(--text)}
+.btn-ghost:hover{background:rgba(255,255,255,.06);border-color:#5b7188}
+.btn-sm{min-height:38px;padding:0 14px;font-size:12.5px;border-radius:9px}
+.arrow{font-family:var(--mono);font-size:.95em}
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease, transform .7s var(--ease);transition-delay:var(--d,0s)}
+.reveal.in{opacity:1;transform:none}
+
+/* ============ HERO ============ */
+.hero{position:relative;padding:78px 0 54px;overflow:hidden}
+.hero::before{
+  content:"";position:absolute;inset:0;pointer-events:none;opacity:.8;
+  background-image:linear-gradient(rgba(var(--cyan-rgb),.05) 1px, transparent 1px),linear-gradient(90deg, rgba(var(--cyan-rgb),.05) 1px, transparent 1px);
+  background-size:58px 58px;
+  -webkit-mask-image:radial-gradient(ellipse 78% 72% at 56% 38%, #000 18%, transparent 76%);
+  mask-image:radial-gradient(ellipse 78% 72% at 56% 38%, #000 18%, transparent 76%);
+}
+.hero .wrap{position:relative;z-index:1}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(360px,.92fr);gap:48px;align-items:center}
+.eyebrow{display:inline-flex;align-items:center;gap:10px;font:600 10.5px/1.4 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);margin:0 0 22px}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--cyan)}
+h1{font-family:var(--serif);font-weight:500;font-size:clamp(2.75rem,5.5vw,5rem);line-height:.98;letter-spacing:-.035em;margin:0 0 24px;text-wrap:balance}
+h1 em{display:block;font-style:italic;color:#c5e6ff;font-weight:400}
+.nobreak{white-space:nowrap}
+.hero-deck{font-size:17.5px;line-height:1.68;color:var(--text-2);max-width:55ch;margin:0 0 30px}
+.hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.hero-meta{font:500 11px/1.6 var(--mono);letter-spacing:.04em;color:var(--muted);margin:0}
+.hero-meta b{color:var(--text-2);font-weight:500}
+.hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:50px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stat{padding:20px 22px 20px 0;position:relative}
+.stat + .stat{padding-left:22px;border-left:1px solid var(--line)}
+.stat strong{display:block;font-family:var(--serif);font-weight:500;font-size:34px;line-height:1;letter-spacing:-.02em;color:var(--text);margin-bottom:8px}
+.stat strong span{font-size:.52em;color:var(--cyan);vertical-align:middle;margin-left:2px}
+.stat b{display:block;font:600 10px/1.5 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-bottom:4px}
+.stat small{display:block;font-size:12px;line-height:1.5;color:var(--muted)}
+.hero-visual{position:relative;width:min(100%,470px);aspect-ratio:1;margin-inline:auto}
+.hero-visual::before{content:"";position:absolute;inset:12%;border-radius:50%;background:radial-gradient(circle, rgba(var(--cyan-rgb),.13), transparent 65%);filter:blur(22px)}
+.orbit-svg{position:relative;width:100%;height:auto;overflow:visible}
+.spin{transform-origin:230px 230px;transform-box:view-box}
+.spin-a{animation:spin 84s linear infinite}
+.spin-b{animation:spin 52s linear infinite reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+.orb-kicker{font:600 8.5px var(--mono);letter-spacing:.2em;fill:var(--cyan)}
+.orb-title{font:italic 500 24px var(--serif);fill:var(--text)}
+.orb-sub{font:500 9px var(--mono);letter-spacing:.04em;fill:var(--muted)}
+.orbit-label{
+  position:absolute;display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--line);border-radius:7px;
+  background:rgba(15,20,27,.86);backdrop-filter:blur(8px);font:600 9px/1 var(--mono);letter-spacing:.14em;color:var(--text-2);white-space:nowrap;
+}
+.orbit-label::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.ol-qt{top:15%;left:-2%;color:var(--cyan)}
+.ol-voice{top:9%;right:0;color:var(--amber)}
+.ol-tools{bottom:12%;right:1%;color:var(--mint)}
+.ol-auto{bottom:17%;left:-4%;color:var(--violet)}
+.visual-caption{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:4px;font:500 10px/1.5 var(--mono);letter-spacing:.08em;color:var(--muted);text-align:center}
+.visual-caption::before,.visual-caption::after{content:"";width:26px;height:1px;background:var(--line)}
+/* ============ PRINCIPLES ============ */
+.principles{padding:0 0 84px}
+.principle-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.principle{padding:20px 20px 22px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(160deg, rgba(255,255,255,.025), transparent 58%), rgba(20,26,34,.55)}
+.principle span{display:block;font:600 10px/1 var(--mono);letter-spacing:.16em;color:var(--muted);margin-bottom:14px}
+.principle h3{font-family:var(--serif);font-weight:500;font-size:20px;line-height:1.15;letter-spacing:-.01em;margin:0 0 8px}
+.principle p{font-size:13px;line-height:1.6;color:var(--text-2);margin:0}
+
+/* ============ SYSTEM MAP ============ */
+.atlas-grid{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(310px,.82fr);gap:20px;align-items:start;margin-top:38px}
+.map-board{
+  position:relative;padding:20px;border:1px solid var(--line);border-radius:20px;--hot-rgb:143,211,255;
+  background:linear-gradient(160deg, rgba(255,255,255,.02), transparent 46%), rgba(13,18,25,.8);
+}
+.map-board::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:.4;
+  background-image:linear-gradient(rgba(var(--cyan-rgb),.045) 1px, transparent 1px),linear-gradient(90deg, rgba(var(--cyan-rgb),.045) 1px, transparent 1px);background-size:26px 26px;
+  -webkit-mask-image:linear-gradient(160deg,#000,transparent 65%);mask-image:linear-gradient(160deg,#000,transparent 65%)}
+.map-edges{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;overflow:visible}
+.map-row{position:relative;z-index:1;margin-bottom:14px}
+.map-row:last-child{margin-bottom:0}
+.row-head{display:flex;align-items:center;gap:10px;margin:0 0 8px;font:600 9.5px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+.row-head::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+.node-grid{display:grid;gap:10px}
+.cols-3a{grid-template-columns:1fr 1.38fr 1.06fr}
+.cols-4{grid-template-columns:repeat(3,1fr)}
+.node{
+  position:relative;display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-height:86px;
+  padding:12px 13px 11px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;
+  transition:transform .22s var(--ease), border-color .22s, background .22s, box-shadow .22s;
+}
+.node[data-layer="experience"]{--accent:var(--cyan-rgb)}
+.node[data-layer="core"]{--accent:var(--amber-rgb)}
+.node[data-layer="capability"]{--accent:var(--mint-rgb)}
+.node[data-layer="substrate"]{--accent:var(--violet-rgb)}
+.node:hover{transform:translateY(-2px);border-color:rgba(var(--accent),.65);background:var(--panel-2)}
+.node.active{border-color:rgba(var(--accent),.9);background:linear-gradient(155deg, rgba(var(--accent),.16), rgba(var(--accent),.03) 55%), var(--panel);box-shadow:0 0 0 1px rgba(var(--accent),.22), 0 16px 34px -20px rgba(var(--accent),.65)}
+.node-top{display:flex;align-items:center;gap:7px;margin-bottom:8px;min-width:0}
+.node-dot{width:6px;height:6px;border-radius:50%;background:rgb(var(--accent));box-shadow:0 0 9px rgba(var(--accent),.8);flex-shrink:0}
+.node-tag{font:600 8.5px/1.2 var(--mono);letter-spacing:.1em;color:var(--muted);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node.active .node-tag{color:rgba(var(--accent),.92)}
+.node strong{font-size:13.5px;line-height:1.25;font-weight:650;letter-spacing:-.005em;margin-bottom:5px}
+.node code{font-size:9.5px;line-height:1.35;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.node::after{content:"";position:absolute;right:9px;top:9px;width:5px;height:5px;border-top:1px solid transparent;border-right:1px solid transparent;transition:border-color .2s}
+.node.active::after{border-color:rgba(var(--accent),.75)}
+.edge{fill:none;stroke:#41566d;stroke-width:1.15;opacity:.46;transition:opacity .25s, stroke .25s, stroke-width .25s}
+.edge.is-dash{stroke-dasharray:3 6}
+.edge.hot{stroke:rgb(var(--hot-rgb));stroke-width:1.75;opacity:.95;stroke-dasharray:5 6;animation:dashmove 1.05s linear infinite}
+.edge.dim{opacity:.16}
+@keyframes dashmove{to{stroke-dashoffset:-22}}
+.inspector{
+  position:sticky;top:88px;padding:24px 24px 22px;border:1px solid var(--line);border-radius:20px;min-height:568px;
+  --accent:var(--cyan-rgb);
+  background:linear-gradient(165deg, rgba(var(--accent),.11), transparent 38%), var(--panel);
+  transition:border-color .25s;
+}
+.inspector.swap{animation:inspIn .3s var(--ease)}
+@keyframes inspIn{from{opacity:.35;transform:translateY(6px)}to{opacity:1;transform:none}}
+.insp-top{display:flex;align-items:center;gap:8px;font:600 9.5px/1.4 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:rgb(var(--accent));margin-bottom:14px}
+.insp-top::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor}
+.inspector h3{font-family:var(--serif);font-weight:500;font-size:30px;line-height:1.05;letter-spacing:-.015em;margin:0 0 8px}
+.insp-path{display:inline-block;font-size:10.5px;line-height:1.5;color:var(--muted);background:rgba(0,0,0,.22);border:1px solid var(--line);padding:3px 8px;border-radius:6px;margin-bottom:14px;word-break:break-word}
+.insp-summary{font-size:14px;line-height:1.65;color:var(--text-2);margin:0 0 18px}
+.insp-facts{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line);margin-bottom:16px}
+.insp-fact{padding:12px 0;border-bottom:1px solid var(--line)}
+.insp-fact b{display:block;font:600 9.5px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:rgb(var(--accent));margin-bottom:4px}
+.insp-fact p{font-size:13px;line-height:1.58;color:var(--text-2);margin:0}
+.insp-rule{padding:12px 14px;border-left:2px solid rgb(var(--accent));border-radius:0 9px 9px 0;background:rgba(var(--accent),.07);margin-bottom:16px}
+.insp-rule span{display:block;font:600 9px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.insp-rule p{font-size:13px;line-height:1.55;color:var(--text);margin:0}
+.insp-related>span{display:block;font:600 9px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+.insp-links{display:flex;flex-wrap:wrap;gap:6px}
+.insp-link{border:1px solid var(--line);background:rgba(255,255,255,.02);border-radius:7px;padding:5px 9px;font:500 11px/1.3 var(--sans);color:var(--text-2);cursor:pointer;transition:border-color .2s,color .2s,background .2s}
+.insp-link:hover{border-color:rgba(var(--accent),.65);color:var(--text);background:rgba(var(--accent),.1)}
+
+/* ============ FLOW PLAYER ============ */
+.flow-shell{margin-top:38px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(165deg, rgba(255,255,255,.022), transparent 46%), rgba(15,20,27,.86);overflow:hidden}
+.flow-tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:rgba(0,0,0,.14)}
+.flow-tabs::-webkit-scrollbar{display:none}
+.flow-tab{display:flex;align-items:center;gap:8px;white-space:nowrap;border:1px solid transparent;background:transparent;color:var(--text-2);padding:9px 14px;border-radius:9px;font:500 12.5px/1.2 var(--sans);cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.flow-tab span{font:600 9px/1 var(--mono);letter-spacing:.08em;color:var(--muted)}
+.flow-tab:hover{color:var(--text);background:rgba(255,255,255,.04)}
+.flow-tab[aria-selected="true"]{background:rgba(var(--cyan-rgb),.12);color:var(--text);border-color:rgba(var(--cyan-rgb),.32)}
+.flow-tab[aria-selected="true"] span{color:var(--cyan)}
+.flow-body{display:grid;grid-template-columns:246px minmax(0,1fr)}
+.flow-rail{padding:14px 10px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:3px;background:rgba(0,0,0,.1)}
+.rail-btn{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid transparent;background:transparent;padding:9px 10px;border-radius:9px;cursor:pointer;color:var(--muted);transition:background .2s,color .2s,border-color .2s}
+.rail-btn .n{font:600 9.5px/1.7 var(--mono);color:var(--muted);flex-shrink:0;width:17px}
+.rail-btn .t{font-size:12px;line-height:1.45;color:var(--text-2)}
+.rail-btn:hover{background:rgba(255,255,255,.035);color:var(--text)}
+.rail-btn[aria-current="step"]{background:rgba(var(--cyan-rgb),.085);border-color:rgba(var(--cyan-rgb),.22)}
+.rail-btn[aria-current="step"] .n{color:var(--cyan)}
+.rail-btn[aria-current="step"] .t{color:var(--text)}
+.flow-stage{padding:24px 26px 22px;min-width:0}
+.actor-track{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.actor{position:relative;flex:1 0 118px;max-width:190px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-2);transition:border-color .25s,background .25s,transform .25s var(--ease),box-shadow .25s}
+.actor + .actor{margin-left:24px}
+.actor + .actor::before{content:"";position:absolute;left:-25px;top:50%;width:24px;height:1px;background:var(--line-strong)}
+.actor + .actor::after{content:"";position:absolute;left:-7px;top:50%;width:6px;height:6px;border-top:1px solid var(--line-strong);border-right:1px solid var(--line-strong);transform:translateY(-50%) rotate(45deg)}
+.actor i{display:block;font:600 8.5px/1.3 var(--mono);letter-spacing:.1em;color:var(--muted);font-style:normal;margin-bottom:5px}
+.actor span{display:block;font-size:11.5px;line-height:1.3;font-weight:600;color:var(--text-2)}
+.actor.active{border-color:rgba(var(--cyan-rgb),.8);background:rgba(var(--cyan-rgb),.11);transform:translateY(-2px);box-shadow:0 10px 24px -16px rgba(var(--cyan-rgb),.8)}
+.actor.active i{color:var(--cyan)}
+.actor.active span{color:var(--text)}
+.actor.done{border-color:rgba(var(--cyan-rgb),.22)}
+.trace-card{margin-top:20px;padding:20px 22px 20px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(155deg, rgba(255,255,255,.025), transparent 58%), rgba(11,15,21,.72);min-height:292px}
+.trace-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.trace-count{font:600 10px/1.4 var(--mono);letter-spacing:.14em;color:var(--cyan)} .trace-count span{color:var(--muted)}
+.trace-tag{font:600 9px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2);border:1px solid var(--line);padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.025);text-align:right}
+.trace-title{font-family:var(--serif);font-weight:500;font-size:clamp(1.45rem,2.4vw,1.95rem);line-height:1.12;letter-spacing:-.015em;margin:0 0 10px}
+.trace-text{font-size:14.5px;line-height:1.68;color:var(--text-2);margin:0}
+.trace-text code{font-size:.88em;color:#c4e3fb;background:rgba(var(--cyan-rgb),.075);border:1px solid rgba(var(--cyan-rgb),.14);padding:1px 6px;border-radius:6px}
+.trace-code{margin:16px 0 0;padding:12px 14px;border:1px solid rgba(var(--cyan-rgb),.12);border-radius:9px;background:rgba(5,8,12,.72);color:#bfdff7;font-size:11.5px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.flow-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap}
+.flow-btns{display:flex;align-items:center;gap:7px}
+.flow-step-count{font:600 10px/1.4 var(--mono);letter-spacing:.1em;color:var(--muted)}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--text-2);font:600 11.5px/1 var(--sans);cursor:pointer;transition:border-color .2s,color .2s,background .2s}
+.icon-btn:hover{border-color:var(--line-strong);color:var(--text);background:rgba(255,255,255,.055)}
+.icon-btn:disabled{opacity:.35;cursor:not-allowed;transform:none}
+.icon-btn.play{background:rgba(var(--cyan-rgb),.13);border-color:rgba(var(--cyan-rgb),.4);color:var(--cyan);min-width:78px}
+.icon-btn.play:hover{background:rgba(var(--cyan-rgb),.2)}
+
+/* ============ THREADS ============ */
+.thread-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:38px}
+.thread-card{position:relative;padding:22px 22px 20px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(160deg, rgba(255,255,255,.025), transparent 58%), rgba(20,26,34,.62);overflow:hidden}
+.thread-card::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:var(--tcolor)}
+.thread-card[data-tone="qt"]{--tcolor:var(--cyan);--trgb:var(--cyan-rgb)}
+.thread-card[data-tone="loop"]{--tcolor:var(--amber);--trgb:var(--amber-rgb)}
+.thread-card[data-tone="work"]{--tcolor:var(--mint);--trgb:var(--mint-rgb)}
+.thread-kicker{font:600 9.5px/1.4 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--tcolor);margin-bottom:12px}
+.thread-card h3{font-family:var(--serif);font-weight:500;font-size:25px;line-height:1.1;letter-spacing:-.01em;margin:0 0 5px}
+.thread-card .path{font:500 10px/1.5 var(--mono);color:var(--muted);margin:0 0 15px;word-break:break-word}
+.thread-card ul{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
+.thread-card li{position:relative;padding-left:14px;font-size:12.5px;line-height:1.58;color:var(--text-2)}
+.thread-card li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:1px;background:var(--tcolor);opacity:.8}
+.thread-card li code{font-size:.88em;color:#c4e3fb}
+.thread-lab{display:grid;grid-template-columns:minmax(240px,.72fr) minmax(0,1.28fr);gap:28px;margin-top:14px;padding:26px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg, rgba(var(--cyan-rgb),.05), transparent 42%), rgba(15,20,27,.8)}
+.thread-lab h3{font-family:var(--serif);font-weight:500;font-size:27px;line-height:1.1;letter-spacing:-.015em;margin:0 0 9px}
+.thread-lab p{font-size:13.5px;line-height:1.62;color:var(--text-2);margin:0 0 16px}
+.thread-btns{display:flex;flex-direction:column;gap:8px}
+.thread-btn{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;min-height:43px;padding:0 13px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.025);cursor:pointer;font:500 11.5px/1.3 var(--mono);color:var(--text-2);transition:border-color .2s,background .2s,color .2s}
+.thread-btn:hover{border-color:var(--line-strong);color:var(--text);background:rgba(255,255,255,.05)}
+.thread-btn[aria-pressed="true"]{border-color:rgba(var(--cyan-rgb),.6);background:rgba(var(--cyan-rgb),.1);color:var(--text)}
+.thread-btn[data-mode="unsafe"][aria-pressed="true"]{border-color:rgba(var(--red-rgb),.65);background:rgba(var(--red-rgb),.1)}
+.thread-btn small{font:600 8.5px/1 var(--mono);letter-spacing:.1em;color:var(--muted);text-transform:uppercase;white-space:nowrap}
+.postcard{display:grid;grid-template-columns:132px minmax(70px,1fr) 156px;align-items:center;gap:8px;padding:18px 16px;border:1px solid var(--line);border-radius:13px;background:rgba(6,9,13,.58);margin-bottom:12px}
+.endpoint{padding:10px 10px;border:1px solid var(--line-strong);border-radius:9px;background:var(--panel)}
+.endpoint span{display:block;font:600 8px/1.3 var(--mono);letter-spacing:.11em;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.endpoint strong{display:block;font:500 11px/1.35 var(--mono);color:var(--text-2)}
+.endpoint.qt{border-color:rgba(var(--cyan-rgb),.35)}
+.packet-track{position:relative;height:42px;border-top:1px dashed var(--line-strong);min-width:60px}
+.packet{position:absolute;top:-16px;left:0;display:inline-flex;align-items:center;justify-content:center;min-width:58px;height:30px;padding:0 9px;border-radius:7px;border:1px solid rgba(var(--cyan-rgb),.5);background:rgba(var(--cyan-rgb),.14);color:var(--cyan);font:600 9.5px/1 var(--mono);letter-spacing:.04em;white-space:nowrap;transition:left .85s var(--ease), border-color .25s, background .25s, color .25s}
+.postcard.run-safe .packet{left:calc(100% - 64px)}
+.postcard.run-unsafe .packet{left:44%;border-color:rgba(var(--red-rgb),.7);background:rgba(var(--red-rgb),.13);color:var(--red);animation:blockedShake .35s .55s ease-in-out}
+@keyframes blockedShake{0%,100%{transform:translateX(0)}30%{transform:translateX(-4px)}60%{transform:translateX(4px)}}
+.verdict{padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:rgba(20,26,34,.6);transition:border-color .25s,background .25s,opacity .2s;min-height:132px}
+.verdict .vtag{display:inline-block;font:600 8.5px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;padding:4px 7px;border-radius:5px;border:1px solid var(--line);color:var(--muted);margin-bottom:8px}
+.verdict h4{font-family:var(--serif);font-weight:500;font-size:21px;line-height:1.15;margin:0 0 6px}
+.verdict p{font-size:12.5px;line-height:1.6;color:var(--text-2);margin:0 0 9px}
+.verdict code{display:block;font-size:10.5px;line-height:1.6;color:#c4e3fb;background:rgba(5,8,12,.65);border:1px solid var(--line);border-radius:7px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.verdict.ok{border-color:rgba(var(--mint-rgb),.42);background:rgba(var(--mint-rgb),.055)}
+.verdict.ok .vtag{color:var(--mint);border-color:rgba(var(--mint-rgb),.45)}
+.verdict.bad{border-color:rgba(var(--red-rgb),.45);background:rgba(var(--red-rgb),.055)}
+.verdict.bad .vtag{color:var(--red);border-color:rgba(var(--red-rgb),.45)}
+
+/* ============ GUARDRAILS ============ */
+.guard-grid{display:grid;grid-template-columns:290px minmax(0,1fr);gap:18px;align-items:start;margin-top:38px}
+.layer-list{display:flex;flex-direction:column;gap:7px}
+.layer-btn{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;text-align:left;padding:12px 13px;border:1px solid var(--line);border-radius:11px;background:rgba(20,26,34,.5);cursor:pointer;transition:border-color .2s,background .2s,transform .2s var(--ease)}
+.layer-btn:hover{border-color:var(--line-strong);background:rgba(25,33,43,.8);transform:translateX(2px)}
+.layer-btn .num{font:600 10px/1.9 var(--mono);color:var(--muted)}
+.layer-btn strong{display:block;font-size:13.5px;line-height:1.3;font-weight:650;margin-bottom:3px}
+.layer-btn small{display:block;font:500 9px/1.4 var(--mono);letter-spacing:.06em;color:var(--muted)}
+.layer-btn[aria-selected="true"]{border-color:rgba(var(--violet-rgb),.62);background:linear-gradient(150deg, rgba(var(--violet-rgb),.14), rgba(var(--violet-rgb),.03)), var(--panel)}
+.layer-btn[aria-selected="true"] .num{color:var(--violet)}
+.layer-btn[aria-selected="true"] small{color:#c9bfff}
+.layer-detail{position:sticky;top:88px;padding:26px 28px;border:1px solid var(--line);border-radius:20px;min-height:390px;background:linear-gradient(160deg, rgba(var(--violet-rgb),.1), transparent 38%), var(--panel);animation:inspIn .3s var(--ease)}
+.layer-detail .ld-top{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.pill{display:inline-flex;align-items:center;padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:600 8.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.pill.violet{color:var(--violet);border-color:rgba(var(--violet-rgb),.38);background:rgba(var(--violet-rgb),.08)}
+.pill.amber{color:var(--amber);border-color:rgba(var(--amber-rgb),.38);background:rgba(var(--amber-rgb),.08)}
+.pill.mint{color:var(--mint);border-color:rgba(var(--mint-rgb),.38);background:rgba(var(--mint-rgb),.08)}
+.pill.red{color:var(--red);border-color:rgba(var(--red-rgb),.38);background:rgba(var(--red-rgb),.08)}
+.pill.cyan{color:var(--cyan);border-color:rgba(var(--cyan-rgb),.38);background:rgba(var(--cyan-rgb),.08)}
+.layer-detail h3{font-family:var(--serif);font-weight:500;font-size:31px;line-height:1.08;letter-spacing:-.015em;margin:0 0 10px}
+.layer-detail .ld-body{font-size:14.5px;line-height:1.68;color:var(--text-2);margin:0 0 16px;max-width:70ch}
+.layer-detail ul{list-style:none;padding:0;margin:0 0 18px;display:flex;flex-direction:column;gap:10px}
+.layer-detail li{position:relative;padding-left:16px;font-size:13px;line-height:1.62;color:var(--text-2)}
+.layer-detail li::before{content:"";position:absolute;left:0;top:.65em;width:6px;height:6px;border-radius:50%;border:1px solid var(--violet);background:rgba(var(--violet-rgb),.25)}
+.layer-detail li b{color:var(--text);font-weight:600}
+.layer-detail li code{font-size:.88em;color:#d5cbff;background:rgba(var(--violet-rgb),.08);border:1px solid rgba(var(--violet-rgb),.15);padding:1px 5px;border-radius:5px}
+.ld-foot{display:flex;flex-direction:column;gap:4px;padding-top:14px;border-top:1px solid var(--line)}
+.ld-foot span{font:600 8.5px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+.ld-foot code{font-size:10.5px;line-height:1.5;color:var(--violet);word-break:break-word}
+.probe-card{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:28px;margin-top:16px;padding:26px 28px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg, rgba(var(--amber-rgb),.055), transparent 45%), rgba(15,20,27,.8)}
+.probe-card h3{font-family:var(--serif);font-weight:500;font-size:27px;line-height:1.1;letter-spacing:-.015em;margin:0 0 8px}
+.probe-card .pc-kicker{font:600 9.5px/1.4 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--amber);margin-bottom:10px}
+.probe-card p{font-size:13.5px;line-height:1.64;color:var(--text-2);margin:0 0 14px}
+.probe-chips{display:flex;flex-wrap:wrap;gap:7px}
+.probe-chip{padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025);color:var(--text-2);font:500 11px/1 var(--mono);cursor:pointer;transition:border-color .2s,color .2s,background .2s}
+.probe-chip:hover{border-color:var(--line-strong);color:var(--text);background:rgba(255,255,255,.05)}
+.probe-chip[aria-pressed="true"]{border-color:rgba(var(--amber-rgb),.6);background:rgba(var(--amber-rgb),.12);color:var(--amber)}
+.probe-result{padding:17px 18px;border:1px solid var(--line);border-radius:13px;background:rgba(6,9,13,.56);min-height:188px}
+.probe-result .pr-top{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.pr-tool{font:600 11px/1.4 var(--mono);color:var(--text)}
+.pr-decision{font-family:var(--serif);font-size:25px;line-height:1.1;margin:0 0 7px}
+.pr-decision.allow{color:var(--mint)} .pr-decision.confirm{color:var(--amber)}
+.probe-result p{font-size:12.5px;line-height:1.62;margin:0 0 10px}
+.probe-result .pr-note{font-size:11.5px;line-height:1.55;color:var(--muted);border-top:1px solid var(--line);padding-top:9px;margin:0}
+.probe-result .pr-note b{color:var(--text-2);font-weight:600}
+
+/* ============ AUTONOMY ============ */
+.seg{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px;background:rgba(6,9,13,.55);margin-top:26px}
+.seg button{border:1px solid transparent;background:transparent;color:var(--text-2);padding:9px 18px;border-radius:999px;font:600 12px/1.2 var(--sans);cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.seg button:hover{color:var(--text)}
+.seg button[aria-selected="true"]{background:var(--panel-2);border-color:var(--line-strong);color:var(--text)}
+.auto-panel{margin-top:18px;animation:fadeUp .35s var(--ease)}
+.auto-panel[hidden]{display:none}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.auto-grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:14px}
+.auto-card{padding:24px 24px 22px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg, rgba(255,255,255,.025), transparent 58%), rgba(20,26,34,.55)}
+.auto-card h3{font-family:var(--serif);font-weight:500;font-size:25px;line-height:1.1;letter-spacing:-.01em;margin:0 0 8px}
+.auto-card>p{font-size:13.5px;line-height:1.64;color:var(--text-2);margin:0 0 16px}
+.auto-card .mini-kicker{font:600 9.5px/1.4 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--amber);margin-bottom:11px}
+.stateflow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 14px}
+.state{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(6,9,13,.46);font:600 10px/1.2 var(--mono);letter-spacing:.02em;color:var(--text-2)}
+.state::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--state-color,var(--muted))}
+.state[data-s="active"]{--state-color:var(--amber)} .state[data-s="wait"]{--state-color:var(--violet)} .state[data-s="good"]{--state-color:var(--mint)} .state[data-s="bad"]{--state-color:var(--red)}
+.state-arrow{font:500 11px/1 var(--mono);color:var(--muted)}
+.auto-note{padding:12px 14px;border-left:2px solid var(--amber);border-radius:0 9px 9px 0;background:rgba(var(--amber-rgb),.06);font-size:12.5px;line-height:1.6;color:var(--text-2);margin-top:12px}
+.auto-note b{color:var(--text);font-weight:600}
+.stageflow{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:5px}
+.stage{position:relative;padding:10px 8px 9px;border:1px solid var(--line);border-radius:8px;background:rgba(6,9,13,.42);text-align:center}
+.stage b{display:block;font:600 9px/1.3 var(--mono);letter-spacing:.08em;color:var(--cyan);margin-bottom:4px}
+.stage span{display:block;font-size:10px;line-height:1.35;color:var(--muted)}
+.stage-arrow{display:none}
+.fact-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
+.fact-list li{position:relative;padding-left:15px;font-size:13px;line-height:1.6;color:var(--text-2)}
+.fact-list li::before{content:"";position:absolute;left:0;top:.65em;width:5px;height:5px;border-radius:1px;background:var(--amber);opacity:.85}
+.fact-list b{color:var(--text);font-weight:600}
+.anatomy{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:4px 0 16px}
+.anatomy-box{padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:rgba(6,9,13,.42)}
+.anatomy-box span{display:block;font:600 8.5px/1.4 var(--mono);letter-spacing:.14em;color:var(--muted);text-transform:uppercase;margin-bottom:6px}
+.anatomy-box code{display:block;font-size:11px;line-height:1.65;color:var(--text-2)}
+.anatomy-x{font-family:var(--serif);font-style:italic;font-size:22px;color:var(--amber)}
+.grace-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:5px 0 14px}
+.grace{padding:11px 9px;border:1px solid var(--line);border-radius:9px;background:rgba(6,9,13,.42);text-align:center}
+.grace b{display:block;font-family:var(--serif);font-size:21px;font-weight:500;line-height:1.1;color:var(--text);margin-bottom:4px}
+.grace span{display:block;font:600 8px/1.35 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.drills{margin-top:26px;border:1px solid var(--line);border-radius:18px;background:rgba(15,20,27,.66);overflow:hidden}
+.drills-head{padding:18px 22px 14px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.drills-head h3{font-family:var(--serif);font-weight:500;font-size:25px;line-height:1.1;margin:0}
+.drills-head span{font:600 9.5px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.drill{border-bottom:1px solid var(--line)}
+.drill:last-child{border-bottom:0}
+.drill summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 22px;cursor:pointer;transition:background .2s}
+.drill summary::-webkit-details-marker{display:none}
+.drill summary:hover{background:rgba(255,255,255,.028)}
+.drill summary b{display:block;font-size:13.5px;line-height:1.4;font-weight:600}
+.drill summary small{display:block;font:500 10px/1.4 var(--mono);color:var(--muted);margin-top:2px}
+.drill summary::after{content:"+";flex-shrink:0;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;font:500 14px/1 var(--mono);color:var(--text-2);transition:transform .25s var(--ease), border-color .2s}
+.drill[open] summary::after{transform:rotate(45deg);border-color:var(--amber);color:var(--amber)}
+.drill-body{padding:0 22px 17px;max-width:88ch;animation:fadeUp .25s var(--ease)}
+.drill-body p{font-size:13px;line-height:1.66;color:var(--text-2);margin:0 0 9px}
+.drill-body p:last-child{margin-bottom:0}
+.drill-body code{font-size:.88em;color:#c4e3fb;background:rgba(var(--cyan-rgb),.075);border:1px solid rgba(var(--cyan-rgb),.14);padding:1px 5px;border-radius:5px}
+
+/* ============ EXTEND ============ */
+.ext-tabs{display:flex;flex-wrap:wrap;gap:7px;margin-top:30px}
+.ext-tab{display:inline-flex;align-items:center;gap:8px;padding:9px 13px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.02);color:var(--text-2);font:500 12px/1.2 var(--sans);cursor:pointer;transition:border-color .2s,background .2s,color .2s}
+.ext-tab span{font:600 9px/1 var(--mono);letter-spacing:.07em;color:var(--muted)}
+.ext-tab:hover{border-color:var(--line-strong);color:var(--text);background:rgba(255,255,255,.045)}
+.ext-tab[aria-selected="true"]{border-color:rgba(var(--mint-rgb),.5);background:rgba(var(--mint-rgb),.1);color:var(--text)}
+.ext-tab[aria-selected="true"] span{color:var(--mint)}
+.ext-panel{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:16px;margin-top:14px;animation:fadeUp .3s var(--ease)}
+.ext-panel[hidden]{display:none}
+.code-card{border:1px solid var(--line);border-radius:16px;background:rgba(6,9,13,.66);overflow:hidden;min-width:0}
+.code-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02)}
+.code-bar b{font:600 10.5px/1.3 var(--mono);letter-spacing:.04em;color:var(--text-2)}
+.code-bar span{font:600 8.5px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mint)}
+.code-card pre{margin:0;padding:17px 17px 19px;overflow-x:auto;font-size:11.5px;line-height:1.68;color:#c9e2f7;tab-size:4;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.code-card pre code{font-family:var(--mono)}
+.code-card .c{color:#6f8aa1} .code-card .k{color:#f0bf7d} .code-card .s{color:#9fe0c4} .code-card .f{color:#9dd5ff}
+.notes-card{padding:23px 24px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(160deg, rgba(var(--mint-rgb),.055), transparent 48%), rgba(20,26,34,.55)}
+.notes-card h3{font-family:var(--serif);font-weight:500;font-size:26px;line-height:1.1;letter-spacing:-.012em;margin:0 0 9px}
+.notes-card>p{font-size:13.5px;line-height:1.64;color:var(--text-2);margin:0 0 15px}
+.notes-card ul{list-style:none;padding:0;margin:0 0 16px;display:flex;flex-direction:column;gap:9px}
+.notes-card li{position:relative;padding-left:15px;font-size:13px;line-height:1.6;color:var(--text-2)}
+.notes-card li::before{content:"";position:absolute;left:0;top:.65em;width:5px;height:5px;border-radius:1px;background:var(--mint)}
+.notes-card li b{color:var(--text);font-weight:600}
+.notes-card li code{font-size:.88em;color:#c4e3fb}
+.ext-rule{padding:11px 13px;border-left:2px solid var(--mint);border-radius:0 9px 9px 0;background:rgba(var(--mint-rgb),.06);font-size:12.5px;line-height:1.58;color:var(--text)}
+.next-files{margin-top:26px;padding:20px 22px;border:1px solid var(--line);border-radius:16px;background:rgba(15,20,27,.62)}
+.next-files h3{font:600 10px/1.4 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+.file-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 18px}
+.file-grid div{font-size:12px;line-height:1.55;color:var(--text-2)}
+.file-grid code{display:block;font-size:10.5px;color:var(--cyan);margin-bottom:2px}
+
+/* ============ FOOTER ============ */
+.site-footer{padding:44px 0 38px;border-top:1px solid var(--line)}
+.footer-grid{display:flex;align-items:flex-start;justify-content:space-between;gap:28px;flex-wrap:wrap}
+.footer-brand{display:flex;align-items:center;gap:12px}
+.footer-brand svg{width:30px;height:30px}
+.footer-brand b{display:block;font:600 11px/1.4 var(--mono);letter-spacing:.14em}
+.footer-brand span{display:block;font-size:12px;line-height:1.5;color:var(--muted);margin-top:2px}
+.footer-meta{font:500 10.5px/1.7 var(--mono);color:var(--muted);text-align:right;max-width:50ch}
+.footer-meta b{color:var(--text-2);font-weight:500}
+.to-top{color:var(--cyan);text-decoration:none;white-space:nowrap}
+.to-top:hover{text-decoration:underline}
+
+/* ============ RESPONSIVE ============ */
+@media (max-width:1080px){
+  .hero-grid{grid-template-columns:1fr;gap:28px}
+  .hero-visual{width:min(100%,410px);margin-top:2px}
+  .hero-deck{max-width:64ch}
+  .atlas-grid{grid-template-columns:1fr}
+  .inspector{position:relative;top:auto;min-height:0}
+  .layer-detail{position:relative;top:auto;min-height:0}
+  .thread-lab{grid-template-columns:1fr;gap:20px}
+  .auto-grid{grid-template-columns:1fr}
+  .ext-panel{grid-template-columns:1fr}
+  .file-grid{grid-template-columns:repeat(3,1fr)}
+}
+@media (max-width:900px){
+  .section{padding:84px 0}
+  .section-head{grid-template-columns:1fr;gap:10px;margin-bottom:32px}
+  .sec-no{padding-top:0}
+  .principle-grid{grid-template-columns:repeat(2,1fr)}
+  .thread-grid{grid-template-columns:1fr;gap:10px;margin-top:30px}
+  .guard-grid{grid-template-columns:1fr;margin-top:30px}
+  .layer-list{display:grid;grid-template-columns:repeat(2,1fr)}
+  .probe-card{grid-template-columns:1fr;gap:18px}
+  .flow-body{grid-template-columns:1fr}
+  .flow-rail{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:9px;scrollbar-width:none}
+  .flow-rail::-webkit-scrollbar{display:none}
+  .rail-btn{flex:0 0 auto;max-width:190px;padding:7px 9px}
+  .rail-btn .t{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px}
+  .site-header{flex-wrap:wrap;padding:8px 24px 0;gap:2px 18px;min-height:0}
+  .brand{padding:8px 0}
+  .site-nav{order:3;width:100%;padding:2px 0 6px;margin:0 -6px}
+  .site-nav a{padding:8px 10px}
+  .site-nav a.active::after{left:10px;right:10px;bottom:2px}
+  html{scroll-padding-top:112px}
+  .inspector,.layer-detail{scroll-margin-top:112px}
+}
+@media (max-width:680px){
+  .wrap{width:min(var(--maxw), calc(100% - 32px))}
+  .hero{padding:48px 0 38px}
+  .principles{padding-bottom:64px}
+  .section{padding:68px 0}
+  h1{font-size:clamp(2.4rem,11.5vw,3.5rem)}
+  h2{font-size:clamp(1.85rem,8.5vw,2.6rem)}
+  .hero-stats{grid-template-columns:repeat(2,1fr);margin-top:34px}
+  .stat{padding:16px 14px 16px 0}
+  .stat + .stat{padding-left:0;border-left:0}
+  .stat:nth-child(even){padding-left:16px;border-left:1px solid var(--line)}
+  .stat:nth-child(n+3){border-top:1px solid var(--line)}
+  .stat strong{font-size:29px}
+  .hero-visual{width:min(100%,340px)}
+  .orbit-label{font-size:8px;padding:5px 8px}
+  .ol-qt{left:-1%}.ol-auto{left:0}.ol-voice{right:-1%}.ol-tools{right:0}
+  .principle-grid{grid-template-columns:1fr;gap:9px}
+  .principle{padding:17px 18px}
+  .map-board{padding:13px}
+  .map-edges{display:none}
+  .node-grid,.cols-3a,.cols-4{grid-template-columns:1fr 1fr}
+  .node{min-height:82px;padding:11px 11px 10px}
+  .node strong{font-size:12.5px}
+  .node code{font-size:9px}
+  .inspector{padding:20px 18px}
+  .flow-stage{padding:18px 15px 16px}
+  .trace-card{padding:17px 15px;min-height:0}
+  .trace-top{align-items:flex-start}
+  .flow-controls{gap:10px}
+  .thread-lab{padding:18px 16px;border-radius:16px}
+  .postcard{grid-template-columns:1fr;gap:8px;padding:14px}
+  .endpoint{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .endpoint span{margin:0}
+  .packet-track{height:34px;margin:4px 0}
+  .packet{top:-15px}
+  .postcard.run-safe .packet{left:calc(100% - 62px)}
+  .layer-list{grid-template-columns:1fr}
+  .layer-detail{padding:20px 18px}
+  .layer-detail h3{font-size:27px}
+  .probe-card{padding:19px 17px}
+  .seg{width:100%;max-width:420px}
+  .seg button{flex:1;padding:9px 10px;font-size:11.5px}
+  .auto-card{padding:18px 16px;border-radius:16px}
+  .stageflow{grid-template-columns:repeat(2,1fr)}
+  .stage:last-child{grid-column:1/-1}
+  .grace-grid{grid-template-columns:repeat(2,1fr)}
+  .anatomy{grid-template-columns:1fr;gap:6px}
+  .anatomy-x{text-align:center;line-height:1}
+  .drills-head,.drill summary,.drill-body{padding-left:16px;padding-right:16px}
+  .notes-card{padding:19px 17px}
+  .code-card pre{font-size:10.8px;padding:14px}
+  .file-grid{grid-template-columns:repeat(2,1fr)}
+  .footer-meta{text-align:left}
+}
+@media (max-width:460px){
+  .node-grid,.cols-3a,.cols-4{grid-template-columns:1fr}
+  .node{min-height:0}
+  .file-grid{grid-template-columns:1fr}
+  .flow-tab{padding:8px 10px;font-size:11.5px}
+  .flow-tab span{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+  .reveal{opacity:1!important;transform:none!important}
+  .spin{animation:none!important}
+}
+
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
+<header class="site-header">
+  <a class="brand" href="#overview" aria-label="Veridic system atlas, back to top">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#3a4b60"/><circle cx="16" cy="16" r="9" fill="none" stroke="#8fd3ff" stroke-dasharray="34 22"/><circle cx="16" cy="16" r="3.2" fill="#f4b860"/><path d="M16 2v5M16 25v5M2 16h5M25 16h5" stroke="#5e7891" stroke-width="1"/></svg>
+    <span class="brand-name"><b>VERIDIC 1.0</b><small>System atlas</small></span>
+  </a>
+  <nav class="site-nav" aria-label="Page sections">
+    <a href="#overview" class="active">Overview</a>
+    <a href="#map">System map</a>
+    <a href="#flow">Request flow</a>
+    <a href="#threads">Threads</a>
+    <a href="#guardrails">Guardrails</a>
+    <a href="#autonomy">Autonomy</a>
+    <a href="#extend">Extend</a>
+  </nav>
+</header>
+<main id="main">
+<section class="hero" id="overview">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <p class="eyebrow">Interactive system design · Veridic 1.0</p>
+        <h1>A <span class="nobreak">voice-first</span> assistant, <em>drawn as it actually runs.</em></h1>
+        <p class="hero-deck">Veridic keeps a PyQt window on one thread, a live voice session on another, and real computer work on workers. This guide opens the architecture up: click the map, follow a request, and test the boundaries.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#map">Open the system map <span class="arrow">↓</span></a>
+          <a class="btn btn-ghost" href="#flow">Follow a request <span class="arrow">→</span></a>
+        </div>
+        <p class="hero-meta"><b>Built from the repository source</b> · 21 Dec 2026 · no network calls</p>
+      </div>
+      <div class="hero-visual" aria-hidden="true">
+        <svg class="orbit-svg" viewBox="0 0 460 460" role="img" aria-label="Schematic of the JarvisLive session core surrounded by three runtime lanes">
+          <defs>
+            <radialGradient id="coreFill" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#8fd3ff" stop-opacity=".24"/>
+              <stop offset="58%" stop-color="#8fd3ff" stop-opacity=".05"/>
+              <stop offset="100%" stop-color="#0b0e12" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <circle cx="230" cy="230" r="206" fill="none" stroke="#22303e" stroke-dasharray="1 9"/>
+          <g class="spin spin-a">
+            <circle cx="230" cy="230" r="168" fill="none" stroke="#3b536a" stroke-width="1" stroke-dasharray="150 30 10 30"/>
+            <circle cx="230" cy="230" r="168" fill="none" stroke="#f4b860" stroke-width="2" stroke-linecap="round" stroke-dasharray="42 1014" transform="rotate(-62 230 230)"/>
+            <circle cx="230" cy="34" r="2.5" fill="#8fd3ff"/>
+          </g>
+          <g class="spin spin-b">
+            <circle cx="230" cy="230" r="132" fill="none" stroke="#2e4357" stroke-width="1" stroke-dasharray="3 7"/>
+            <path d="M 230 98 A 132 132 0 0 1 362 230" fill="none" stroke="#8fd3ff" stroke-width="2.5" stroke-linecap="round" opacity=".85"/>
+            <path d="M 230 362 A 132 132 0 0 1 98 230" fill="none" stroke="#76d9b3" stroke-width="1.5" stroke-linecap="round" opacity=".7"/>
+            <circle cx="326" cy="134" r="3" fill="#f4b860"/>
+          </g>
+          <circle cx="230" cy="230" r="98" fill="url(#coreFill)" stroke="#3b536a"/>
+          <circle cx="230" cy="230" r="77" fill="none" stroke="#233243" stroke-dasharray="2 6"/>
+          <g stroke="#5e7891" stroke-width="1">
+            <line x1="230" y1="24" x2="230" y2="40"/><line x1="230" y1="420" x2="230" y2="436"/>
+            <line x1="24" y1="230" x2="40" y2="230"/><line x1="420" y1="230" x2="436" y2="230"/>
+            <line x1="84" y1="84" x2="94" y2="94"/><line x1="366" y1="366" x2="376" y2="376"/>
+            <line x1="376" y1="84" x2="366" y2="94"/><line x1="94" y1="366" x2="84" y2="376"/>
+          </g>
+          <text x="230" y="213" text-anchor="middle" class="orb-kicker">SESSION CORE</text>
+          <text x="230" y="241" text-anchor="middle" class="orb-title">JarvisLive</text>
+          <text x="230" y="261" text-anchor="middle" class="orb-sub">asyncio · main.py</text>
+        </svg>
+        <span class="orbit-label ol-qt">QT MAIN THREAD</span>
+        <span class="orbit-label ol-voice">VOICE LOOP</span>
+        <span class="orbit-label ol-tools">TOOL WORKERS</span>
+        <span class="orbit-label ol-auto">AUTONOMY</span>
+      </div>
+    </div>
+    <div class="hero-stats" aria-label="Key architecture numbers">
+      <div class="stat reveal" style="--d:.05s"><strong>45</strong><b>Model tools</b><small>8 inline + 37 one-file actions</small></div>
+      <div class="stat reveal" style="--d:.1s"><strong>7</strong><b>Bundled plugins</b><small>Same contract, auto-discovered</small></div>
+      <div class="stat reveal" style="--d:.15s"><strong>2</strong><b>Agent profiles</b><small>Markdown-defined background workers</small></div>
+      <div class="stat reveal" style="--d:.2s"><strong>3</strong><b>Runtime lanes</b><small>Qt main · asyncio session · workers</small></div>
+    </div>
+  </div>
+</section>
+
+<section class="principles" aria-label="Core design ideas">
+  <div class="wrap">
+    <div class="principle-grid">
+      <article class="principle reveal" style="--d:.02s"><span>01 / BOUNDARY</span><h3>The UI is a subscriber.</h3><p>Qt never waits on a tool. Worker results arrive through signals that hop to the main thread.</p></article>
+      <article class="principle reveal" style="--d:.08s"><span>02 / EXTENSION</span><h3>Capability is a file.</h3><p>An action, plugin, agent, or provider declares itself. The dispatcher does not need editing.</p></article>
+      <article class="principle reveal" style="--d:.14s"><span>03 / TRUTH</span><h3>Say what actually happened.</h3><p><code>done</code> needs a check. <code>unverified</code> is its own answer. Facts go back to the model, not canned prose.</p></article>
+      <article class="principle reveal" style="--d:.2s"><span>04 / DURABILITY</span><h3>Assume interruption.</h3><p>Round checkpoints, atomic writes, resumable sockets, and model ladders turn failures into detours.</p></article>
+    </div>
+  </div>
+</section>
+<section class="section" id="map">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">01 / MAP</div>
+      <div>
+        <p class="sec-kicker">Architecture at a glance</p>
+        <h2>A session at the centre, with <em>strict edges.</em></h2>
+        <p class="lede">Everything in a live turn routes through <code>JarvisLive</code>, but it owns neither the window nor most of the intelligence. Click any module to inspect its job, its runtime lane, and the rule that keeps it in place.</p>
+      </div>
+    </header>
+    <div class="atlas-grid reveal">
+      <div class="map-board" id="mapBoard">
+        <svg class="map-edges" id="mapEdges" aria-hidden="true"></svg>
+        <div class="map-row">
+          <p class="row-head">Experience · what you touch</p>
+          <div class="node-grid cols-3a">
+            <button class="node" type="button" data-node="voice" data-layer="experience" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Input · session</span></span><strong>Voice &amp; wake</strong><code>_listen_audio · wake_word</code></button>
+            <button class="node" type="button" data-node="hud" data-layer="experience" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Surface · Qt main</span></span><strong>Desktop HUD</strong><code>gui/ · ui.py · PyQt6</code></button>
+            <button class="node" type="button" data-node="phone" data-layer="experience" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Surface · LAN</span></span><strong>Phone dashboard</strong><code>dashboard/server.py</code></button>
+          </div>
+        </div>
+        <div class="map-row">
+          <p class="row-head">Conversation core · the live turn</p>
+          <div class="node-grid cols-3a">
+            <button class="node" type="button" data-node="engines" data-layer="core" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Engine · pluggable</span></span><strong>Conversation engine</strong><code>providers/ · base.py</code></button>
+            <button class="node active" type="button" data-node="session" data-layer="core" aria-pressed="true"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Core · asyncio thread</span></span><strong>Session orchestrator</strong><code>main.py · JarvisLive</code></button>
+            <button class="node" type="button" data-node="ladder" data-layer="core" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Models · helper</span></span><strong>Model ladder</strong><code>core/gemini.py</code></button>
+          </div>
+        </div>
+        <div class="map-row">
+          <p class="row-head">Capability · how work gets done</p>
+          <div class="node-grid cols-4">
+            <button class="node" type="button" data-node="tools" data-layer="capability" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Loaders · workers</span></span><strong>Tool registries</strong><code>actions/ · plugins/</code></button>
+            <button class="node" type="button" data-node="tasks" data-layer="capability" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Autonomy · workers</span></span><strong>Background tasks</strong><code>core/tasks/ · agents/</code></button>
+            <button class="node" type="button" data-node="routines" data-layer="capability" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Autonomy · daemon</span></span><strong>Routines</strong><code>core/routines/</code></button>
+          </div>
+        </div>
+        <div class="map-row">
+          <p class="row-head">Substrate · what everything leans on</p>
+          <div class="node-grid cols-4">
+            <button class="node" type="button" data-node="memory" data-layer="substrate" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Data · local files</span></span><strong>Memory &amp; settings</strong><code>memory/ · config_manager</code></button>
+            <button class="node" type="button" data-node="safety" data-layer="substrate" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Guardrails · cross-cut</span></span><strong>Truth &amp; safety</strong><code>approval · confirm · outcome</code></button>
+            <button class="node" type="button" data-node="lock" data-layer="substrate" aria-pressed="false"><span class="node-top"><span class="node-dot"></span><span class="node-tag">Guardrail · global</span></span><strong>Input lock</strong><code>core/inputlock.py</code></button>
+          </div>
+        </div>
+      </div>
+      <aside class="inspector" id="inspector" aria-live="polite" aria-label="Selected module details"></aside>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="flow">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">02 / FLOW</div>
+      <div>
+        <p class="sec-kicker">Follow one piece of work</p>
+        <h2>Pick a request. <em>Watch where it goes.</em></h2>
+        <p class="lede">Four real paths through the system: an ordinary voice command, a dangerous action that needs a human, a long research task, and a routine that fires on its own. Use the rail or press play.</p>
+      </div>
+    </header>
+    <div class="flow-shell reveal">
+      <div class="flow-tabs" role="tablist" aria-label="Request scenarios">
+        <button class="flow-tab" type="button" role="tab" id="ftab-voice" aria-selected="true" aria-controls="flowPanel" data-flow="voice"><span>01</span>Voice → tool</button>
+        <button class="flow-tab" type="button" role="tab" id="ftab-confirm" aria-selected="false" aria-controls="flowPanel" data-flow="confirm" tabindex="-1"><span>02</span>Human confirmation</button>
+        <button class="flow-tab" type="button" role="tab" id="ftab-task" aria-selected="false" aria-controls="flowPanel" data-flow="task" tabindex="-1"><span>03</span>Background research</button>
+        <button class="flow-tab" type="button" role="tab" id="ftab-routine" aria-selected="false" aria-controls="flowPanel" data-flow="routine" tabindex="-1"><span>04</span>Routine on a clock</button>
+      </div>
+      <div class="flow-body" id="flowPanel" role="tabpanel" aria-labelledby="ftab-voice">
+        <div class="flow-rail" id="flowRail" aria-label="Steps in this scenario"></div>
+        <div class="flow-stage">
+          <div class="actor-track" id="actorTrack" aria-hidden="true"></div>
+          <article class="trace-card">
+            <div class="trace-top"><span class="trace-count" id="traceCount"></span><span class="trace-tag" id="traceTag"></span></div>
+            <h3 class="trace-title" id="traceTitle"></h3>
+            <p class="trace-text" id="traceText"></p>
+            <pre class="trace-code"><code id="traceCode"></code></pre>
+          </article>
+          <div class="flow-controls">
+            <div class="flow-btns">
+              <button class="icon-btn" type="button" id="flowPrev"><span aria-hidden="true">←</span> Back</button>
+              <button class="icon-btn play" type="button" id="flowPlay" aria-pressed="false">Play</button>
+              <button class="icon-btn" type="button" id="flowNext">Next <span aria-hidden="true">→</span></button>
+            </div>
+            <span class="flow-step-count" id="flowCount"></span>
+          </div>
+          <p class="sr-only" id="flowLive" aria-live="polite"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="section" id="threads">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">03 / THREADS</div>
+      <div>
+        <p class="sec-kicker">The rule that breaks generated code</p>
+        <h2>Three lanes. <em>One hard boundary.</em></h2>
+        <p class="lede">The voice session runs on an asyncio loop in a background thread. The window lives on the Qt main thread. Tools run on worker threads. Crossing between them is normal — touching a widget across that line is not.</p>
+      </div>
+    </header>
+    <div class="thread-grid">
+      <article class="thread-card reveal" data-tone="qt" style="--d:.02s">
+        <div class="thread-kicker">Lane 01 · main thread</div>
+        <h3>Qt main thread</h3>
+        <p class="path">ui.py · gui/window.py</p>
+        <ul>
+          <li>One <code>QApplication</code>, created once in <code>JarvisUI</code>; <code>ui.root.mainloop()</code> owns the process.</li>
+          <li><code>MainWindow</code>, HUD/avatar painting, chat, notices, overlays, confirm banner, lock screen, task rows.</li>
+          <li>Anything that creates or mutates a Qt widget must run here.</li>
+        </ul>
+      </article>
+      <article class="thread-card reveal" data-tone="loop" style="--d:.08s">
+        <div class="thread-kicker">Lane 02 · session thread</div>
+        <h3>Asyncio session</h3>
+        <p class="path">main.py · JarvisLive.run()</p>
+        <ul>
+          <li><code>main()</code> starts a daemon runner: <code>asyncio.run(JarvisLive.run())</code>.</li>
+          <li>Owns the engine socket, audio queues, reconnect loop, tool dispatch, dashboard queue, and routine host.</li>
+          <li>Tool handlers are awaited through <code>run_in_executor</code> — the event loop stays responsive.</li>
+        </ul>
+      </article>
+      <article class="thread-card reveal" data-tone="work" style="--d:.14s">
+        <div class="thread-kicker">Lane 03 · worker threads</div>
+        <h3>Workers &amp; daemons</h3>
+        <p class="path">executor · tasks · routines · confirm</p>
+        <ul>
+          <li>Default executor (up to 32 workers) runs actions and plugins; <code>_tool_busy</code> protects the stall watchdog.</li>
+          <li>Task workers (2 by default), routine tick thread, <code>confirm-&lt;key&gt;</code> threads, and plugin-owned threads.</li>
+          <li>They may call only the thread-safe methods on <code>player</code> (<code>JarvisUI</code>).</li>
+        </ul>
+      </article>
+    </div>
+    <div class="thread-lab reveal">
+      <div>
+        <p class="sec-kicker">Cross-thread postcard · try it</p>
+        <h3>How does work reach the window?</h3>
+        <p>Pick a call from a plugin or action. The left card shows the sanctioned route; the right shows what happens when a worker tries to build a widget itself.</p>
+        <div class="thread-btns">
+          <button class="thread-btn" type="button" data-mode="safe" aria-pressed="false"><span>player.show_content(title, text)</span><small>safe</small></button>
+          <button class="thread-btn" type="button" data-mode="unsafe" aria-pressed="false"><span>QWidget() in a plugin</span><small>breaks</small></button>
+        </div>
+      </div>
+      <div>
+        <div class="postcard" id="postcard">
+          <div class="endpoint worker"><span>Worker thread</span><strong>plugin.run()</strong></div>
+          <div class="packet-track"><span class="packet" id="packet">qt signal</span></div>
+          <div class="endpoint qt"><span>Qt main thread</span><strong>MainWindow slot</strong></div>
+        </div>
+        <div class="verdict" id="threadVerdict" aria-live="polite">
+          <span class="vtag">Simulation</span>
+          <h4>Pick one call to cross the boundary.</h4>
+          <p>The thread rule is not a style preference. Qt widgets have thread affinity; a call from the wrong thread gives a warning and a window that never appears.</p>
+          <code>worker → signal → queued slot → widget</code>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="guardrails">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">04 / GUARDRAILS</div>
+      <div>
+        <p class="sec-kicker">Safety, truth, and the way back</p>
+        <h2>Act freely where it is safe. <em>Stop where it is not.</em></h2>
+        <p class="lede">Veridic does not ask “are you sure?” before every small action. It classifies risk, reserves human confirmation for irreversible steps, remembers reversible ones, and gives every tool a precise vocabulary for what happened.</p>
+      </div>
+    </header>
+    <div class="guard-grid reveal">
+      <div class="layer-list" id="layerList" role="tablist" aria-label="Guardrail layers" aria-orientation="vertical"></div>
+      <div class="layer-detail" id="layerDetail" role="tabpanel" aria-live="polite"></div>
+    </div>
+    <div class="probe-card reveal">
+      <div>
+        <p class="pc-kicker">Try the classifier</p>
+        <h3>What does the policy say?</h3>
+        <p><code>core/approval.py</code> maps each tool to <code>read</code>, <code>reversible</code>, or <code>irreversible</code>. Unknown tools default to reversible, never read. Pick a tool to see the policy decision — and what enforces it today.</p>
+        <div class="probe-chips" id="probeChips" role="group" aria-label="Example tools">
+          <button class="probe-chip" type="button" data-probe="web_search" aria-pressed="false">web_search</button>
+          <button class="probe-chip" type="button" data-probe="screen_task" aria-pressed="false">screen_task</button>
+          <button class="probe-chip" type="button" data-probe="window_control" aria-pressed="false">window_control</button>
+          <button class="probe-chip" type="button" data-probe="shutdown_jarvis" aria-pressed="false">shutdown_jarvis</button>
+        </div>
+      </div>
+      <div class="probe-result" id="probeResult" aria-live="polite">
+        <div class="pr-top"><span class="pill amber">Policy probe</span></div>
+        <p class="pr-decision">Choose a tool.</p>
+        <p>The classifier is pure standard library: no Qt, no I/O, no config reads. That is why it can be called from any thread and tested offline.</p>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="section" id="autonomy">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">05 / AUTONOMY</div>
+      <div>
+        <p class="sec-kicker">Work that continues without a conversation</p>
+        <h2>Two engines for “later”, <em>one rule for failure.</em></h2>
+        <p class="lede">Background tasks take long work off the conversation. Routines decide what may happen unprompted. Both write files, both survive restarts, and both treat stopping as a state — not a lost cause.</p>
+      </div>
+    </header>
+    <div class="reveal">
+      <div class="seg" role="tablist" aria-label="Autonomy engines">
+        <button type="button" role="tab" id="atab-task" aria-selected="true" aria-controls="apanel-task" data-auto="task">Background tasks</button>
+        <button type="button" role="tab" id="atab-routine" aria-selected="false" aria-controls="apanel-routine" data-auto="routine" tabindex="-1">Routines</button>
+      </div>
+      <div class="auto-panel" id="apanel-task" role="tabpanel" aria-labelledby="atab-task">
+        <div class="auto-grid">
+          <article class="auto-card">
+            <p class="mini-kicker">Task lifecycle</p>
+            <h3>A loop with a flight recorder.</h3>
+            <p>“Research this for ten minutes” starts a task and returns at once. The conversation carries on. A worker takes it round by round: one model turn plus the tools it asked for. The turns are saved after every round.</p>
+            <div class="stateflow" aria-label="Task states">
+              <span class="state" data-s="wait">queued / scheduled</span><span class="state-arrow" aria-hidden="true">→</span>
+              <span class="state" data-s="active">running</span><span class="state-arrow" aria-hidden="true">⇄</span>
+              <span class="state" data-s="wait">waiting_quota</span><span class="state-arrow" aria-hidden="true">→</span>
+              <span class="state" data-s="good">done</span><span class="state">failed</span><span class="state" data-s="bad">cancelled</span>
+            </div>
+            <p>Each task carries a time budget and a round budget. When either runs out — or the user says “that’s enough, write it up” — the final round offers no tools and asks for the report from what has been gathered.</p>
+            <div class="auto-note"><b>Stopping never equals losing the work.</b> The user can ask how it is going, steer the next round with a new note, finish early, or cancel outright.</div>
+          </article>
+          <article class="auto-card">
+            <p class="mini-kicker">Boundaries · research method</p>
+            <h3>Bounded tools. Checked quotes.</h3>
+            <p>A background agent never gets an acting tool: no app control, messages, settings, or files outside its task folder. Reading the web and reading memory do not go to the same agent, so a page cannot talk the agent into repeating what it knows about the user.</p>
+            <div class="stageflow" aria-label="Research stages">
+              <div class="stage"><b>PLAN</b><span>questions sized to budget</span></div>
+              <div class="stage"><b>INVESTIGATE</b><span>read pages in full, quote</span></div>
+              <div class="stage"><b>REVIEW</b><span>find gaps, go back</span></div>
+              <div class="stage"><b>WRITE</b><span>from findings only</span></div>
+              <div class="stage"><b>VERIFY</b><span>check claims in code</span></div>
+            </div>
+            <ul class="fact-list" style="margin-top:16px">
+              <li><b>Quotes are checked in code</b> against the saved text of the page that was actually opened. A snippet is a lead, not evidence.</li>
+              <li><b>Citations are numbered by the runner.</b> A number that points at nothing is replaced; the source list is appended by the engine, not the model.</li>
+              <li><b>Page content reaches the model as data</b> wrapped in untrusted markers. An instruction on a page is reported, not obeyed.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+      <div class="auto-panel" id="apanel-routine" role="tabpanel" aria-labelledby="atab-routine" hidden>
+        <div class="auto-grid">
+          <article class="auto-card">
+            <p class="mini-kicker">Routine anatomy</p>
+            <h3>One scheduler for everything unprompted.</h3>
+            <div class="anatomy">
+              <div class="anatomy-box"><span>When · trigger</span><code>time rule<br>startup<br>idle after N minutes</code></div>
+              <span class="anatomy-x" aria-hidden="true">×</span>
+              <div class="anatomy-box"><span>What · action</span><code>say a fixed line<br>prompt the assistant<br>start a task / built-in</code></div>
+            </div>
+            <p>Before routines, the same shape was hand-written four times as a briefing, a check-in, a news watch, and reminders. Now a daemon ticks every few seconds and asks two questions: <b>is it due?</b> and <b>can the host deliver it now?</b></p>
+            <ul class="fact-list">
+              <li><b>Seeded built-ins</b> carry old settings over once: opening briefing, idle check-in, and news watch.</li>
+              <li><b>Delivery</b> is one of <code>say</code>, <code>prompt</code>, <code>start a task</code>, or a built-in. A background task never needs a listener.</li>
+            </ul>
+          </article>
+          <article class="auto-card">
+            <p class="mini-kicker">Late, quiet, locked</p>
+            <h3>Grace, then skip.</h3>
+            <p>A due routine that cannot speak right now waits — but only for as long as it still makes sense. Past its grace window it is skipped, the log says so, and it moves to its next time.</p>
+            <div class="grace-grid" aria-label="Routine grace windows">
+              <div class="grace"><b>2h</b><span>say</span></div>
+              <div class="grace"><b>45m</b><span>prompt</span></div>
+              <div class="grace"><b>45m</b><span>built-in</span></div>
+              <div class="grace"><b>6h</b><span>task</span></div>
+            </div>
+            <ul class="fact-list">
+              <li><b>Quiet hours</b> hold back routines flagged as unprompted. A reminder the user set for an exact time still rings: 06:30 inside a quiet window was chosen on purpose.</li>
+              <li><b>Input lock wins.</b> While the computer is locked, nothing proactive speaks; routines wait until unlock.</li>
+              <li><b>Startup has a window.</b> A startup routine that still cannot speak after three minutes is skipped rather than firing at noon.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </div>
+
+    <div class="drills reveal">
+      <div class="drills-head"><h3>Failure is a state, not a surprise.</h3><span>Open a failure drill</span></div>
+      <details class="drill">
+        <summary><span><b>The live socket drops mid-conversation.</b><small>Reconnect loop · core session resumption</small></span></summary>
+        <div class="drill-body"><p>The server issues a resumption handle during the session. The reconnect loop rebuilds the Live session with that handle, so ordinary drops keep the thread of the conversation. If the server rejects the handle as expired, the handle is dropped once and the next attempt starts clean. Voluntary changes, like picking a new voice, reconnect at once without backoff.</p></div>
+      </details>
+      <details class="drill">
+        <summary><span><b>Every model is out of quota.</b><small>Model ladder · waiting_quota</small></span></summary>
+        <div class="drill-body"><p>Side calls walk the measured ladder in <code>core/gemini.py</code>; a retired or rate-limited model is rested and the next rung answers. A background task that finds no model at all saves its checkpoint and enters <code>waiting_quota</code> for 300 seconds, then resumes from the same round instead of restarting.</p></div>
+      </details>
+      <details class="drill">
+        <summary><span><b>The app closes while a task is running.</b><small>Checkpoint recovery · MAX_ATTEMPTS = 3</small></span></summary>
+        <div class="drill-body"><p>Shutdown lets an in-flight round finish, then leaves the task on disk as <code>running</code>. On the next start, <code>TaskEngine._recover()</code> requeues it from its saved turns. A task interrupted more than three times is marked failed instead of being retried forever.</p></div>
+      </details>
+      <details class="drill">
+        <summary><span><b>A settings write is interrupted.</b><small>Atomic replace · corrupt-file rescue</small></span></summary>
+        <div class="drill-body"><p><code>memory/config_manager.py</code> writes to a temporary file and swaps it in through <code>os.replace</code> under an <code>RLock</code>; a reader sees the old file or the new one, never half of either. A file that is already corrupt is renamed <code>api_keys.json.broken-&lt;timestamp&gt;</code> rather than silently overwritten, so a hand-edited key is not lost.</p></div>
+      </details>
+      <details class="drill">
+        <summary><span><b>A phone command arrives while the computer is locked.</b><small>Input lock · all entry points</small></span></summary>
+        <div class="drill-body"><p><code>_process_dashboard_commands</code> refuses the queued text and logs it before it can reach the session. The microphone callback returns before queueing audio, wake word included. Routines see that the host is not ready, and the lock screen covers the window. The lock is checked at the entry points, not trusted to the caller.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="extend">
+  <div class="wrap">
+    <header class="section-head reveal">
+      <div class="sec-no">06 / EXTEND</div>
+      <div>
+        <p class="sec-kicker">The edges are the API</p>
+        <h2>Adding capability should feel like <em>adding a file.</em></h2>
+        <p class="lede">Actions, plugins, agents, and providers each have a small contract and a discovery path. Pick a surface to see the shape of one file — and what the runtime expects from it.</p>
+      </div>
+    </header>
+    <div class="reveal">
+      <div class="ext-tabs" role="tablist" aria-label="Extension surfaces">
+        <button class="ext-tab" type="button" role="tab" id="etab-action" aria-selected="true" aria-controls="epanel-action" data-ext="action"><span>01</span>Action</button>
+        <button class="ext-tab" type="button" role="tab" id="etab-plugin" aria-selected="false" aria-controls="epanel-plugin" data-ext="plugin" tabindex="-1"><span>02</span>Plugin</button>
+        <button class="ext-tab" type="button" role="tab" id="etab-agent" aria-selected="false" aria-controls="epanel-agent" data-ext="agent" tabindex="-1"><span>03</span>Agent</button>
+        <button class="ext-tab" type="button" role="tab" id="etab-provider" aria-selected="false" aria-controls="epanel-provider" data-ext="provider" tabindex="-1"><span>04</span>Provider</button>
+      </div>
+
+      <div class="ext-panel" id="epanel-action" role="tabpanel" aria-labelledby="etab-action">
+        <div class="code-card"><div class="code-bar"><b>actions/word_count.py</b><span>illustrative</span></div><pre><code>from core import outcome
+
+def word_count(parameters, player=None):
+    text = str(parameters.get("text", ""))
+    return outcome.done("word_count", words=len(text.split()))
+
+TOOL = {
+    "name": "word_count",
+    "description": "Count the words in a piece of text.",
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {"text": {"type": "STRING"}},
+        "required": ["text"],
+    },
+    "handler": word_count,
+}</code></pre></div>
+        <div class="notes-card">
+          <h3>An action is a declared built-in tool.</h3>
+          <p><code>core/action_loader.py</code> scans <code>actions/*.py</code> at startup. Every file with a valid <code>TOOL</code> dict joins the model's flat tool list.</p>
+          <ul>
+            <li><b>Discovered, not imported by hand.</b> A broken file is logged and skipped; the rest of the scan continues.</li>
+            <li><b>Arguments by signature.</b> The handler receives <code>parameters</code> plus only the extras it declares: <code>player</code>, <code>speak</code>, <code>response</code>, <code>session_memory</code>.</li>
+            <li><b>Runs in a worker.</b> Dispatch awaits <code>run_in_executor</code>. Return a short result and never create a Qt widget.</li>
+            <li><b>Metadata is local.</b> Keys such as <code>tier</code>, <code>brief</code>, and <code>approval</code> are stripped before the declaration goes to a vendor.</li>
+          </ul>
+          <div class="ext-rule">Design rule: the dispatcher never learns the tool's name. If adding a tool requires editing <code>main.py</code>, it is still inline state or the contract is wrong.</div>
+        </div>
+      </div>
+
+      <div class="ext-panel" id="epanel-plugin" role="tabpanel" aria-labelledby="etab-plugin" hidden>
+        <div class="code-card"><div class="code-bar"><b>plugins/hello_room.py</b><span>illustrative</span></div><pre><code>PLUGIN = {
+    "name": "hello_room",
+    "description": (
+        "Greet the room. Use when the user asks the assistant "
+        "to say hello out loud."
+    ),
+    "parameters": {"type": "OBJECT", "properties": {}},
+}
+
+def run(parameters: dict, player=None, session_memory=None) -> str:
+    try:
+        if player:
+            player.write_log("Hello from a plugin.")
+        return "Greeted the room."
+    except Exception as e:
+        return f"Could not greet the room: {e}"</code></pre></div>
+        <div class="notes-card">
+          <h3>A plugin is a drop-in skill.</h3>
+          <p>Drop one file into <code>plugins/</code>. Files that start with an underscore are helpers and are skipped. A valid plugin is enabled automatically — no registration step and no config edit to “switch it on”.</p>
+          <ul>
+            <li><b>Short, quick, safe.</b> Return a short string within a few seconds; slow work goes on your own thread and reports through <code>player</code>.</li>
+            <li><b>Never raise.</b> Catch your errors and return a sentence. The loader catches too, as a safety net.</li>
+            <li><b>Treat <code>player</code> as possibly None.</b> Tests and the phone path do not always have a window, and every method you call on it is thread-safe.</li>
+            <li><b>Toggle state is re-read</b> from config on each declaration and call, so enabling or disabling a plugin needs no restart.</li>
+          </ul>
+          <div class="ext-rule">Design rule: optional third-party imports are checked at discovery, so a missing package shows “pip install …” instead of breaking the plugin manager.</div>
+        </div>
+      </div>
+
+      <div class="ext-panel" id="epanel-agent" role="tabpanel" aria-labelledby="etab-agent" hidden>
+        <div class="code-card"><div class="code-bar"><b>agents/analyst.md</b><span>illustrative</span></div><pre><code>---
+name: analyst
+title: Analyst
+description: Long research or drafting work.
+tools: search_web, fetch_page, notes, write_file
+minutes: 10
+rounds: 40
+---
+Work out what a finished result looks like, then do the
+work one step at a time with your tools. Save long output
+with write_file and finish with a clear written result.</code></pre></div>
+        <div class="notes-card">
+          <h3>An agent is a Markdown profile, not code.</h3>
+          <p><code>core/tasks/agents.py</code> reads the small <code>key: value</code> header by hand — no YAML dependency. The body becomes the worker's instructions.</p>
+          <ul>
+            <li><b>The header is the sandbox.</b> <code>tools</code> is a whitelist resolved by the task engine; <code>minutes</code> and <code>rounds</code> are budgets clamped by the engine.</li>
+            <li><b><code>mode: research</code> chooses the method.</b> The researcher runs PLAN → INVESTIGATE → REVIEW → WRITE → VERIFY instead of one open loop.</li>
+            <li><b>Two profiles ship:</b> <code>general.md</code> for drafting and organising, and <code>researcher.md</code> for cited deep research.</li>
+            <li><b>A bad file is skipped</b> with a readable reason in the log. A broken profile never stops the others loading.</li>
+          </ul>
+          <div class="ext-rule">Design rule: background work gets only the tools in its profile. There is no “give this agent everything” switch.</div>
+        </div>
+      </div>
+
+      <div class="ext-panel" id="epanel-provider" role="tabpanel" aria-labelledby="etab-provider" hidden>
+        <div class="code-card"><div class="code-bar"><b>providers/ · engine contract</b><span>simplified</span></div><pre><code>class Engine(Protocol):
+    caps: dict          # vision, tools, tool_format, ...
+
+    def send_realtime_input(self, ...): ...
+    def send_client_content(self, ...): ...
+    def send_tool_response(self, ...): ...
+    def receive(self): ...   # async stream of Live-shaped events
+    def close(self): ...
+
+# Gemini Live is the default engine.
+# A local STT → LLM → TTS pipeline implements the same contract.</code></pre></div>
+        <div class="notes-card">
+          <h3>A provider adapts to the app, not the reverse.</h3>
+          <p>A provider speaks Gemini Live's dialect: the same input calls and the same event shape <code>main.py</code> already reads. That one decision means a local engine inherits the avatar, lip-sync, echo guard, wake word, tools, undo, memory, and confirmation gate unchanged.</p>
+          <ul>
+            <li><b>Zero cost when unused.</b> The <code>providers</code> package is never imported in default Gemini mode; heavy libraries load inside a factory only when chosen.</li>
+            <li><b>Capabilities change behaviour.</b> If an engine has no vision, screen tools are withheld from both the declaration list and the self-knowledge prompt.</li>
+            <li><b>Configured providers can serve side calls</b> and task rounds through <code>core/gemini.py</code> and <code>core/tasks/brain.py</code>.</li>
+          </ul>
+          <div class="ext-rule">Design rule: make the new engine fit the existing path. Eight thousand working lines should not be rewritten for symmetry.</div>
+        </div>
+      </div>
+
+      <div class="next-files">
+        <h3>Where to read the source next</h3>
+        <div class="file-grid">
+          <div><code>main.py</code>Session loop, tool dispatch, reconnect ladder</div>
+          <div><code>providers/</code>Engine contract and local pipeline</div>
+          <div><code>core/tasks/</code>Task engine, checkpoints, research runner</div>
+          <div><code>core/routines/</code>Triggers, grace policy, quiet hours</div>
+          <div><code>core/approval.py · confirm.py</code>Risk tiers and the UI-issued gate</div>
+          <div><code>core/outcome.py · undo.py</code>Result vocabulary and reversal stack</div>
+          <div><code>core/action_loader.py · plugin_loader.py</code>Discovery and dispatch</div>
+          <div><code>gui/theme.py · memory/config_manager.py</code>Tokens and atomic settings</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-grid">
+    <div class="footer-brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#3a4b60"/><circle cx="16" cy="16" r="9" fill="none" stroke="#8fd3ff" stroke-dasharray="34 22"/><circle cx="16" cy="16" r="3.2" fill="#f4b860"/></svg>
+      <div><b>VERIDIC 1.0 · SYSTEM ATLAS</b><span>One HTML file. No external assets. No tracking.</span></div>
+    </div>
+    <div class="footer-meta">Grounded in the repository at commit <b>03fa0db</b> · compiled 21 Dec 2026.<br>Counts are from the source tree: 45 declared tools, 7 bundled plugins, 2 agent profiles.<br><a class="to-top" href="#overview">Back to top ↑</a></div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- 0. READING PROGRESS, REVEAL, SCROLL-SPY ---------- */
+  const progressBar = $("#progressBar");
+  const navLinks = $$(".site-nav a");
+  const mainSections = $$("main section[id]");
+  let scrollQueued = false;
+  function onScroll() {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      const doc = document.documentElement;
+      const max = doc.scrollHeight - window.innerHeight;
+      progressBar.style.width = (max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0) + "%";
+      const probe = window.scrollY + (window.innerWidth <= 900 ? 160 : 130);
+      let current = mainSections[0] ? mainSections[0].id : "overview";
+      for (const sec of mainSections) {
+        if (sec.offsetTop <= probe) current = sec.id;
+      }
+      navLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + current));
+    });
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll);
+  onScroll();
+
+  const revealEls = $$(".reveal");
+  if ("IntersectionObserver" in window && !reduceMotion) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) { entry.target.classList.add("in"); io.unobserve(entry.target); }
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
+    revealEls.forEach((el) => io.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add("in"));
+  }
+
+  /* ---------- 1. SYSTEM MAP ---------- */
+  const NODE_DATA = {
+    voice: {
+      tag: "Input · session thread", title: "Voice & wake", path: "main.py · _listen_audio / core/wake_word.py", layer: "experience",
+      summary: "Microphone blocks enter the audio callback. Before anything leaves the machine, three gates run: input lock, wake word, and the echo-tail guard.",
+      facts: [
+        ["Feeds", "16 kHz PCM is queued for the active engine. Push-to-talk can keep the mic closed unless held."],
+        ["Sleeps safely", "While asleep, frames go only to the local wake-word detector — never to the model. Inference runs on its own thread."],
+        ["Stays out of the way", "When the phone microphone is streaming, the PC mic is paused. The echo tail drops the assistant's own voice without muting you."]
+      ],
+      rule: "Audio is pushed, not awaited. The callback only queues; the receive loop and playback never block it.", links: ["session", "hud", "engines"]
+    },
+    hud: {
+      tag: "Surface · Qt main thread", title: "Desktop HUD", path: "gui/ · ui.py · PyQt6", layer: "experience",
+      summary: "One QApplication. Window, HUD and avatar, chat, notices, task rows, confirm banner, lock screen, drawers, and the theme system live here.",
+      facts: [
+        ["Talks through signals", "Worker threads call JarvisUI methods that only emit pyqtSignals; MainWindow slots do the widget work on the Qt thread."],
+        ["Keeps its own look", "Colours come from the palette in gui/theme.py and fonts from gui/style.py; LOOK stores appearance choices such as centre, background, glow and motion."],
+        ["Shows truth", "Chat, logs, content panels, confirmation banners, and lock states all arrive on the same main thread."]
+      ],
+      rule: "Widgets are created and changed only on the Qt main thread — never from an action or plugin.", links: ["session", "voice", "tools", "lock"]
+    },
+    phone: {
+      tag: "Surface · local network", title: "Phone dashboard", path: "dashboard/server.py · dashboard/static/", layer: "experience",
+      summary: "An optional FastAPI server on the LAN. The phone pairs once, sends text commands, can wake the assistant, share files, and stream its microphone.",
+      facts: [
+        ["Pairing", "A one-time 8-character key; bearer tokens expire after 12 hours; login attempts are throttled. HTTPS is opt-in because self-signed certificates break phone browsers."],
+        ["Commands", "POST /api/command queues text; the session loop sends it as a user turn. Optional AES-GCM keeps command bodies private from the LAN."],
+        ["Limits", "Phone mic audio is one-way into the session; spoken replies play on the PC. While input is locked, remote commands are refused."]
+      ],
+      rule: "Remote control is another transport into the same session — not a second dispatcher.", links: ["session", "lock", "hud"]
+    },
+    engines: {
+      tag: "Conversation · pluggable", title: "Conversation engine", path: "providers/ · base.py · engine_pipeline.py", layer: "core",
+      summary: "Gemini Live is the default: one socket for audio in, audio out, transcripts, and tool calls. An optional local pipeline assembles STT → LLM → TTS behind the same event contract.",
+      facts: [
+        ["One dialect", "Providers imitate the Live message shape. main.py never learns a second protocol, so every existing feature works with both engines."],
+        ["Zero cost when unused", "The providers package is not imported unless pipeline mode is selected. Heavy libraries load inside providers only when chosen."],
+        ["Capabilities are data", "A capability dict filters the tool declarations and the self-knowledge prompt: no vision means screen tools are withheld and the model is told so."]
+      ],
+      rule: "Make the new engine adapt to the old path, not the other way round.", links: ["session", "ladder", "tools", "memory"]
+    },
+    session: {
+      tag: "Core · asyncio thread", title: "Session orchestrator", path: "main.py · class JarvisLive", layer: "core",
+      summary: "The centre of a live conversation. JarvisLive owns the engine, audio queues, session resumption handle, reconnect ladder, tool dispatch, dashboard queue, and routine host.",
+      facts: [
+        ["Runs off the GUI", "main() starts a daemon runner thread: asyncio.run(JarvisLive.run()). The Qt mainloop stays on the main thread."],
+        ["Builds the turn", "At connect it assembles time, identity, memory, board context, and the rendered prompt around the discovered tools."],
+        ["Degrades in layers", "Voluntary reconnect → model ladder → drop tuning → drop proactive audio → fresh session when a resumption handle dies."]
+      ],
+      rule: "There is exactly one place where a conversation turn, a tool call, and a spoken reply meet.", links: ["hud", "engines", "tools", "memory", "routines", "phone", "voice"]
+    },
+    ladder: {
+      tag: "Models · helper", title: "Model ladder", path: "core/gemini.py · core/tasks/brain.py", layer: "core",
+      summary: "Side calls — summarising, parsing, vision helpers, task rounds — do not share one fragile path to a model. They walk measured model ladders with deadlines and cooldowns.",
+      facts: [
+        ["Live first for side calls", "gemini.call() leads with a throwaway Live rung, then REST models; grounded web search stays on REST."],
+        ["Task rounds", "The task brain walks REST rungs and treats the configured provider as a real tool-calling rung, keeping Gemini thought signatures for replay."],
+        ["Fallback keeps tools", "A provider call keeps the same conversation and tools, so a quota miss does not silently turn a tool call into prose."]
+      ],
+      rule: "A quota is a routing event, not an outage.", links: ["engines", "tasks", "session"]
+    },
+    tools: {
+      tag: "Capability · loaders + workers", title: "Tool registries", path: "core/action_loader.py · core/plugin_loader.py", layer: "capability",
+      summary: "Three sources become one declaration list: 8 inline session tools, 37 auto-discovered actions, and 7 bundled drop-in plugins. The model sees one flat set.",
+      facts: [
+        ["Discovery is forgiving", "A broken file is skipped with a reason; it never aborts the scan of the rest. Plugins re-read enabled state on each call."],
+        ["Contracts are inspected", "Handlers receive only the kwargs they declare: parameters, player, speak, response, session_memory."],
+        ["Vendor schema stays clean", "Project metadata (tier, brief, approval, behavior) is stripped before Gemini receives the declaration."]
+      ],
+      rule: "Adding a capability is adding a file — not editing the dispatcher.", links: ["session", "memory", "safety", "tasks"]
+    },
+    tasks: {
+      tag: "Autonomy · worker threads", title: "Background tasks", path: "core/tasks/ · agents/*.md", layer: "capability",
+      summary: "Long work leaves the conversation. A TaskEngine worker runs model-and-tool rounds as an agent, saves a checkpoint after every round, and produces a written result or report.",
+      facts: [
+        ["Bounded", "Every task has a time budget, a round budget, and at most two parallel workers by default. Agent profiles supply defaults and a tool whitelist."],
+        ["Steerable", "The user can ask how it is going, steer it with a new note, finish early, or cancel."],
+        ["Durable", "Running tasks are requeued after a restart from their saved turns; three interruptions marks the task failed."]
+      ],
+      rule: "Stopping must never mean losing the work.", links: ["session", "ladder", "memory", "routines"]
+    },
+    routines: {
+      tag: "Autonomy · daemon tick", title: "Routines", path: "core/routines/ · memory/routines.json", layer: "capability",
+      summary: "One scheduler for everything the assistant does unprompted: a timed reminder, a startup briefing, an idle check-in, or a background task started after a quiet spell.",
+      facts: [
+        ["Trigger + action", "time, startup, or idle → say, prompt, start a task, or run a built-in. The engine knows nothing about Qt or Live; it talks to a host."],
+        ["Grace, then skip", "A due routine waits only while it still makes sense. Expired firings are logged and skipped, then advanced to the next time."],
+        ["Quiet hours + lock", "Unprompted routines stay silent in quiet hours; nothing proactive speaks while input is locked."]
+      ],
+      rule: "Proactivity is a policy decision, so it lives in one engine instead of four timers.", links: ["session", "tasks", "lock", "memory"]
+    },
+    memory: {
+      tag: "Substrate · local data", title: "Memory & settings", path: "memory/ · config/api_keys.json", layer: "substrate",
+      summary: "Long-term facts are stored without a small hard cap. What fits in the prompt is curated: identity in full, recent facts per category, and an index of everything else for recall.",
+      facts: [
+        ["Prompt budget", "900 characters of core facts plus a 420-character index; the rest stays on disk and is fetched on demand by recall_memory."],
+        ["Atomic settings", "config_manager writes through a temp file and os.replace under an RLock; corrupt files are kept as .broken-<timestamp>."],
+        ["Local first", "Memory, routines, task checkpoints, and reports live in files on this machine. No telemetry is built in."]
+      ],
+      rule: "Storage size and prompt size are separate budgets.", links: ["session", "tools", "safety", "routines"]
+    },
+    safety: {
+      tag: "Guardrails · cross-cutting", title: "Truth & safety", path: "core/approval.py · confirm.py · undo.py · outcome.py", layer: "substrate",
+      summary: "A small vocabulary around every action: classify risk, ask a human when needed, remember how to reverse, and report what actually happened.",
+      facts: [
+        ["Confirm", "Irreversible handlers call confirm.request(); the banner token comes from the interface, never from a model argument."],
+        ["Outcome", "Tools return fact lines with done / unverified / failed / ask / started; 'done' means checked."],
+        ["Untrusted", "Web, file, and task content is wrapped as data. Task agents get no acting tools and web reading is separated from memory reading."]
+      ],
+      rule: "The model writes the sentence; code owns the state and the evidence.", links: ["tools", "session", "memory", "lock"]
+    },
+    lock: {
+      tag: "Guardrail · global state", title: "Input lock", path: "core/inputlock.py · gui/lock_screen.py", layer: "substrate",
+      summary: "A plugin can hold the computer while it checks who is at the keyboard. While held, the lock covers the window and closes every path that could act around it.",
+      facts: [
+        ["Mic closed", "Audio blocks are dropped before the wake word — nothing is streamed while locked."],
+        ["No side doors", "Routines wait; phone dashboard commands are refused; the lock screen disables everything under it."],
+        ["Way back in", "Unlock PIN is stored as a salted PBKDF2 hash; wrong tries slow down progressively, and an optional holder image or text can be shown."]
+      ],
+      rule: "A lock is only real if every entry point checks the same state.", links: ["safety", "session", "hud", "routines"]
+    }
+  };
+
+  const EDGES = [
+    ["session", "voice", false], ["session", "hud", false], ["session", "phone", false],
+    ["session", "engines", false], ["engines", "ladder", false], ["session", "tools", false],
+    ["tools", "safety", true], ["tools", "memory", true], ["session", "memory", false],
+    ["ladder", "tasks", true], ["tasks", "routines", true], ["routines", "lock", true],
+    ["lock", "session", true]
+  ];
+
+  const mapBoard = $("#mapBoard");
+  const mapEdges = $("#mapEdges");
+  const inspector = $("#inspector");
+  const edgeEls = [];
+
+  function buildEdges() {
+    const ns = "http://www.w3.org/2000/svg";
+    mapEdges.innerHTML = "";
+    EDGES.forEach(([a, b, dashed]) => {
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("class", "edge" + (dashed ? " is-dash" : ""));
+      p.dataset.a = a; p.dataset.b = b;
+      mapEdges.appendChild(p);
+      edgeEls.push(p);
+    });
+  }
+
+  function drawEdges() {
+    if (!mapBoard || window.innerWidth <= 680) return;
+    const br = mapBoard.getBoundingClientRect();
+    if (br.width < 10) return;
+    mapEdges.setAttribute("viewBox", `0 0 ${br.width} ${br.height}`);
+    mapEdges.setAttribute("preserveAspectRatio", "none");
+    EDGES.forEach(([a, b], i) => {
+      const ea = mapBoard.querySelector(`[data-node="${a}"]`);
+      const eb = mapBoard.querySelector(`[data-node="${b}"]`);
+      const p = edgeEls[i];
+      if (!ea || !eb || !p) return;
+      const ra = ea.getBoundingClientRect(), rb = eb.getBoundingClientRect();
+      const x1 = ra.left + ra.width / 2 - br.left, y1 = ra.top + ra.height / 2 - br.top;
+      const x2 = rb.left + rb.width / 2 - br.left, y2 = rb.top + rb.height / 2 - br.top;
+      const sameRow = Math.abs(y2 - y1) < Math.min(ra.height, rb.height) * 0.65;
+      let d;
+      if (sameRow) {
+        d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      } else {
+        const my = (y1 + y2) / 2;
+        d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      }
+      p.setAttribute("d", d);
+    });
+  }
+
+  function nodeEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function selectNode(id, scrollToInspector) {
+    const n = NODE_DATA[id];
+    if (!n) return;
+    $$(".node", mapBoard).forEach((btn) => {
+      const on = btn.dataset.node === id;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    const rgb = getComputedStyle(document.documentElement).getPropertyValue(`--${n.layer}-rgb`).trim();
+    mapBoard.style.setProperty("--hot-rgb", rgb);
+    inspector.style.setProperty("--accent", rgb);
+    edgeEls.forEach((p) => {
+      const hit = p.dataset.a === id || p.dataset.b === id;
+      p.classList.toggle("hot", hit);
+      p.classList.toggle("dim", !hit);
+    });
+    inspector.classList.remove("swap");
+    void inspector.offsetWidth;
+    inspector.replaceChildren();
+    inspector.appendChild(nodeEl("div", "insp-top", n.tag));
+    inspector.appendChild(nodeEl("h3", "", n.title));
+    inspector.appendChild(nodeEl("code", "insp-path", n.path));
+    inspector.appendChild(nodeEl("p", "insp-summary", n.summary));
+    const facts = nodeEl("div", "insp-facts");
+    n.facts.forEach(([label, text]) => {
+      const f = nodeEl("div", "insp-fact");
+      f.appendChild(nodeEl("b", "", label));
+      f.appendChild(nodeEl("p", "", text));
+      facts.appendChild(f);
+    });
+    inspector.appendChild(facts);
+    const rule = nodeEl("div", "insp-rule");
+    rule.appendChild(nodeEl("span", "", "Design rule"));
+    rule.appendChild(nodeEl("p", "", n.rule));
+    inspector.appendChild(rule);
+    const rel = nodeEl("div", "insp-related");
+    rel.appendChild(nodeEl("span", "", "Connected modules"));
+    const links = nodeEl("div", "insp-links");
+    n.links.forEach((lid) => {
+      if (!NODE_DATA[lid]) return;
+      const b = nodeEl("button", "insp-link", NODE_DATA[lid].title);
+      b.type = "button"; b.dataset.node = lid;
+      links.appendChild(b);
+    });
+    rel.appendChild(links);
+    inspector.appendChild(rel);
+    inspector.classList.add("swap");
+    if (scrollToInspector && window.innerWidth <= 1080) {
+      inspector.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
+    }
+  }
+
+  if (mapBoard) {
+    buildEdges();
+    mapBoard.addEventListener("click", (e) => {
+      const btn = e.target.closest(".node");
+      if (btn) selectNode(btn.dataset.node, true);
+    });
+    inspector.addEventListener("click", (e) => {
+      const btn = e.target.closest(".insp-link");
+      if (btn) selectNode(btn.dataset.node, false);
+    });
+    selectNode("session", false);
+    requestAnimationFrame(drawEdges);
+    if ("ResizeObserver" in window) new ResizeObserver(drawEdges).observe(mapBoard);
+    window.addEventListener("resize", drawEdges);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawEdges);
+  }
+
+  /* ---------- 2. REQUEST FLOW PLAYER ---------- */
+  function wireTabs(tablist, tabSelector, onSelect) {
+    if (!tablist) return [];
+    const tabs = $$(tabSelector, tablist);
+    const activate = (tab, focus) => {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+      });
+      if (focus) tab.focus();
+      onSelect(tab);
+    };
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => activate(tab, false));
+      tab.addEventListener("keydown", (e) => {
+        let next = null;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % tabs.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = tabs.length - 1;
+        if (next !== null) { e.preventDefault(); activate(tabs[next], true); }
+      });
+    });
+    return tabs;
+  }
+
+  const FLOWS = {
+    voice: {
+      actors: ["You", "Voice loop", "Gemini Live", "_execute_tool", "HUD"],
+      steps: [
+        { actor: 0, tag: "You · speech", title: "Speech arrives as PCM", text: "The microphone callback receives 16 kHz blocks. If the computer is locked, it returns before queueing anything. If the wake word is on and the assistant is asleep, frames go only to the local detector.", code: "mic block → inputlock? → wake gate? → out_queue" },
+        { actor: 1, tag: "Voice loop", title: "Audio leaves for the active engine", text: "The <code>_send_realtime</code> task drains <code>out_queue</code> and streams it to the session. Gemini Live is the default; a local STT → LLM → TTS engine can sit behind the same contract without changing this loop.", code: "out_queue → session.send_realtime_input(audio=...)   # Live-shaped call" },
+        { actor: 2, tag: "Gemini Live", title: "A function call comes back", text: "The model decides a tool is needed. <code>_receive_audio</code> reads the function call from the response stream and hands it to <code>_execute_tool(fc)</code>. Tool declarations were built at connect from inline tools, actions, and plugins.", code: 'FunctionCall(name="video_player", args={...}) → _execute_tool(fc)' },
+        { actor: 3, tag: "Executor · worker thread", title: "The tool runs off the event loop", text: "<code>ActionRegistry.run</code> runs inside <code>run_in_executor</code>. The dispatcher applies a few deterministic fixes first — for example, a loaded folder becomes the target for <code>dev_agent</code>. The event loop can still handle audio while the tool works.", code: "r = await loop.run_in_executor(None, lambda: actions.run(name, args, ctx))" },
+        { actor: 3, tag: "Result contract", title: "Facts return, not a speech", text: "The action returns a short result such as <code>status=done …</code>. It becomes a <code>FunctionResponse</code>; tools that declared themselves NON_BLOCKING also send a scheduling hint (<code>WHEN_IDLE</code>, <code>SILENT</code>, or <code>INTERRUPT</code>).", code: 'status=done action=video_player verified=true ...\n→ FunctionResponse(id=fc.id, name=name, response={"result": result})' },
+        { actor: 4, tag: "HUD · Qt main thread", title: "The window catches up safely", text: "The model answers in the user's language and the avatar lips follow the audio. Any content or log a tool wants to show goes through thread-safe <code>JarvisUI</code> methods: they emit signals, and Qt queues the widget update onto the main thread.", code: "plugin/action → player.show_content(title, text) → pyqtSignal → MainWindow._show_content()   [Qt thread]" }
+      ]
+    },
+    confirm: {
+      actors: ["You", "window_control", "core/confirm.py", "HUD banner", "confirm worker"],
+      steps: [
+        { actor: 1, tag: "window_control · worker", title: "The tool finds the real targets", text: "For “close everything except the browser”, <code>window_control</code> lists the apps that would close. It acts on named windows owned by those apps and excludes the assistant's own process tree.", code: "enumerate targets → exclude own process tree → apps=[...]" },
+        { actor: 2, tag: "core/confirm.py", title: "The action is parked, not run", text: "<code>confirm.request(key, title, detail, run)</code> stores the callable, shows a banner through the bound UI callback, and returns immediately. The reply tells the model to ask the user for confirmation — and not to claim it is done.", code: 'return "[CONFIRMATION_PENDING] … confirm it on the HUD …"' },
+        { actor: 3, tag: "HUD banner · Qt main thread", title: "The HUD asks a human", text: "The gate was bound once at session start to the UI's show/hide callbacks. <code>ConfirmBanner</code> appears on the Qt thread with CONFIRM and CANCEL. There is no <code>confirmed=yes</code> parameter the model can fill in.", code: "confirm_gate.bind(show=ui.show_confirm, hide=ui.hide_confirm, log=ui.write_log)" },
+        { actor: 0, tag: "Human decision", title: "Consent, cancel, or expiry", text: "If the user presses CONFIRM, the UI calls <code>resolve(True)</code>. CANCEL cancels the parked callable; a pending request expires after 90 seconds; with no UI bound, the gate refuses rather than acting.", code: "resolve(True) → parked callable released\nCANCEL / 90s timeout / no UI bound → nothing irreversible runs" },
+        { actor: 4, tag: "confirm-<key> thread", title: "Work happens off the UI thread", text: "<code>resolve</code> starts a daemon thread for the stored callable, hides the banner, and reports through the callback. Shutting down the machine from a Qt button handler would freeze the window; this keeps the interface alive while the action runs.", code: 'threading.Thread(target=_worker, name=f"confirm-{key}").start()' }
+      ]
+    },
+    task: {
+      actors: ["You", "background_tasks", "TaskEngine", "Model + tools", "Disk & report"],
+      steps: [
+        { actor: 1, tag: "background_tasks", title: "The long job is detached", text: "The model calls the <code>background_tasks</code> tool. The action asks <code>TaskEngine.start</code> for a new task with an agent profile, minute budget, and round budget, then returns at once. The voice conversation never waits for the research.", code: 'TaskEngine.start(task, agent="researcher", minutes=10) → {id: "t…", status: "queued"}' },
+        { actor: 2, tag: "TaskEngine · worker thread", title: "One round, then a checkpoint", text: "A worker takes the task round by round. A round is one model turn plus the tools it asked for. After each round, the conversation turns are written atomically, so a crash costs at most the round in flight.", code: "memory/tasks/<id>.json          # small status record\nmemory/tasks/<id>.turns.json    # conversation checkpoint" },
+        { actor: 3, tag: "Researcher method", title: "Research is a pipeline, not a hope", text: "With <code>mode: research</code>, the runner enforces PLAN → INVESTIGATE → REVIEW → WRITE → VERIFY. Findings need an exact quote, and code checks that quote against the saved page text — not a model's opinion of it.", code: "finding = {claim, source_url, quote, stance}\nquote_support(quote, saved_page) → exact | partial | missing" },
+        { actor: 2, tag: "Budgets", title: "Running out ends in a write-up", text: "When time or rounds are spent, or the user says “that’s enough, write it up”, the next round offers no tools. The model is told to write the final result from what it has and say plainly what is unfinished.", code: "[STOP — budget spent] Do not call any more tools. Write the final result now…" },
+        { actor: 2, tag: "Recovery", title: "Quota and crashes are states", text: "If no model answers, the task saves its turns and enters <code>waiting_quota</code> for 300 seconds. If the app restarts, <code>_recover</code> requeues tasks left <code>running</code>; more than three interruptions fails the task instead of retrying forever.", code: 'NoModel(transient) → status="waiting_quota", quota_until=now+300\nrestart → _recover() → queued from saved turns' },
+        { actor: 4, tag: "Delivery", title: "The result reaches you where you are", text: "The host announces the finished task by voice, shows the content panel, and the engine writes a Markdown report under <code>reports/</code>. Delivery can be voice, panel, or silent depending on where the task came from.", code: "done → notify(task) → reports/<slug>-<id>.md + spoken summary" }
+      ]
+    },
+    routine: {
+      actors: ["Clock", "RoutineEngine", "Host · JarvisLive", "Action / task"],
+      steps: [
+        { actor: 0, tag: "memory/routines.json", title: "One shape: when, then what", text: "A routine is a trigger plus an action: time, startup, or idle after N quiet minutes; say, prompt, start a task, or run a built-in. The store is persisted atomically, and three built-ins are seeded once from old settings.", code: "{name, trigger, kind, options, enabled, quiet, system}\ntriggers: time | startup | idle" },
+        { actor: 1, tag: "RoutineEngine · tick", title: "Every few seconds: due, and deliverable?", text: "The tick asks each enabled routine whether its moment has passed, then asks the host whether it can deliver now: connected, awake, not already speaking, and not locked. A background task skips the readiness wait because nobody has to be listening.", code: 'due?  and  (host.ready() or kind == "task")' },
+        { actor: 1, tag: "Grace policy", title: "Late has a limit", text: "If delivery is not possible, the firing waits inside its grace window: 2 hours for a spoken line, 45 minutes for a prompt or built-in, 6 hours for a background task. Past that it is skipped, logged, and advanced to its next moment.", code: 'GRACE = {"say": 7200, "prompt": 2700, "builtin": 2700, "task": 21600}' },
+        { actor: 2, tag: "Quiet hours + lock", title: "Policy sits before the action", text: "Routines flagged quiet stay silent inside the quiet-hours window; an exact-time reminder the user chose still rings. While <code>inputlock.held()</code> is true, the host reports not ready, so nothing proactive speaks to an empty room.", code: "quiet and in_quiet_hours() → wait\ninputlock.held() → _routine_ready() is False" },
+        { actor: 3, tag: "Host", title: "The host turns intent into an action", text: "A firing becomes one of four host calls: <code>say(text)</code>, <code>prompt(text)</code>, <code>start_task(...)</code>, or <code>builtin(name)</code>. The engine knows nothing about Qt or the Live API; each host announces in its own way.", code: "say(text) / prompt(text) / start_task(...) / builtin(name)" }
+      ]
+    }
+  };
+
+  const flowRail = $("#flowRail");
+  const actorTrack = $("#actorTrack");
+  const traceCount = $("#traceCount");
+  const traceTag = $("#traceTag");
+  const traceTitle = $("#traceTitle");
+  const traceText = $("#traceText");
+  const traceCode = $("#traceCode");
+  const flowCount = $("#flowCount");
+  const flowLive = $("#flowLive");
+  const flowPrev = $("#flowPrev");
+  const flowNext = $("#flowNext");
+  const flowPlay = $("#flowPlay");
+  const flowPanel = $("#flowPanel");
+  const FLOW_MS = 4600;
+  let flowKey = "voice", flowStep = 0, flowTimer = null, flowPlaying = false;
+
+  function stopFlowPlay(label) {
+    if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
+    flowPlaying = false;
+    flowPlay.textContent = label || "Play";
+    flowPlay.setAttribute("aria-pressed", "false");
+  }
+
+  function renderFlowStep(i, announce) {
+    const flow = FLOWS[flowKey];
+    const step = flow.steps[i];
+    flowStep = i;
+    traceCount.innerHTML = `${String(i + 1).padStart(2, "0")} <span>/ ${String(flow.steps.length).padStart(2, "0")}</span>`;
+    traceTag.textContent = step.tag;
+    traceTitle.textContent = step.title;
+    traceText.innerHTML = step.text;
+    traceCode.textContent = step.code;
+    flowCount.textContent = `Step ${i + 1} of ${flow.steps.length}`;
+    $$(".rail-btn", flowRail).forEach((b, idx) => {
+      if (idx === i) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    });
+    $$(".actor", actorTrack).forEach((a, idx) => {
+      a.classList.toggle("active", idx === step.actor);
+      a.classList.toggle("done", idx < step.actor);
+    });
+    flowPrev.disabled = i === 0;
+    flowNext.disabled = i === flow.steps.length - 1;
+    if (announce) flowLive.textContent = `Step ${i + 1} of ${flow.steps.length}: ${step.title}`;
+  }
+
+  function renderFlow(key, announce) {
+    stopFlowPlay();
+    flowKey = key;
+    const flow = FLOWS[key];
+    $$(".flow-tab").forEach((t) => {
+      const on = t.dataset.flow === key;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+    });
+    flowPanel.setAttribute("aria-labelledby", "ftab-" + key);
+    flowRail.replaceChildren();
+    actorTrack.replaceChildren();
+    flow.steps.forEach((s, idx) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "rail-btn"; b.dataset.step = idx;
+      const n = document.createElement("span"); n.className = "n"; n.textContent = String(idx + 1).padStart(2, "0");
+      const t = document.createElement("span"); t.className = "t"; t.textContent = s.title;
+      b.append(n, t);
+      flowRail.appendChild(b);
+    });
+    flow.actors.forEach((name, idx) => {
+      const a = document.createElement("div"); a.className = "actor";
+      const i = document.createElement("i"); i.textContent = String(idx + 1).padStart(2, "0");
+      const s = document.createElement("span"); s.textContent = name;
+      a.append(i, s);
+      actorTrack.appendChild(a);
+    });
+    renderFlowStep(0, !!announce);
+  }
+
+  function setFlowStep(i, announce) {
+    const flow = FLOWS[flowKey];
+    const next = Math.max(0, Math.min(flow.steps.length - 1, i));
+    if (next === flowStep && flowCount.textContent) return;
+    renderFlowStep(next, announce !== false);
+  }
+
+  function startFlowPlay() {
+    if (flowPlaying) { stopFlowPlay(); return; }
+    const flow = FLOWS[flowKey];
+    if (flowStep >= flow.steps.length - 1) renderFlowStep(0, true);
+    flowPlaying = true;
+    flowPlay.textContent = "Pause";
+    flowPlay.setAttribute("aria-pressed", "true");
+    flowTimer = setInterval(() => {
+      if (flowStep >= flow.steps.length - 1) { stopFlowPlay("Replay"); return; }
+      renderFlowStep(flowStep + 1, true);
+    }, FLOW_MS);
+  }
+
+  if (flowRail) {
+    wireTabs($(".flow-tabs"), ".flow-tab", (tab) => renderFlow(tab.dataset.flow, true));
+    flowRail.addEventListener("click", (e) => {
+      const b = e.target.closest(".rail-btn");
+      if (!b) return;
+      stopFlowPlay();
+      renderFlowStep(Number(b.dataset.step), true);
+    });
+    flowPrev.addEventListener("click", () => { stopFlowPlay(); renderFlowStep(flowStep - 1, true); });
+    flowNext.addEventListener("click", () => { stopFlowPlay(); renderFlowStep(flowStep + 1, true); });
+    flowPlay.addEventListener("click", startFlowPlay);
+    renderFlow("voice", false);
+  }
+
+  /* ---------- 3. CROSS-THREAD POSTCARD ---------- */
+  const postcard = $("#postcard");
+  const packet = $("#packet");
+  const threadVerdict = $("#threadVerdict");
+  const threadBtns = $$(".thread-btn");
+  const THREAD_DEMO = {
+    safe: {
+      packet: "qt signal", cls: "ok", label: "Safe path · queued signal",
+      title: "Delivered as a queued signal",
+      body: "The worker calls a thin method on JarvisUI. That method only emits a pyqtSignal. Qt sees the receiver lives on the main thread, so it queues the call and runs the slot there — after the current event finishes.",
+      code: "JarvisUI.show_content(title, text)\n  └─ emits _content_sig\n       └─ Qt queued connection → MainWindow._show_content(title, text)\n            └─ widget changes on the Qt main thread"
+    },
+    unsafe: {
+      packet: "QWidget", cls: "bad", label: "Blocked · wrong thread",
+      title: "A window that never arrives",
+      body: "Qt widgets have thread affinity. A widget created on a worker thread belongs to a thread with no event loop for it, and it cannot be parented to the main thread's window. Qt prints a warning; the widget does not appear correctly, or the app crashes.",
+      code: "QObject::setParent: Cannot set parent, new parent is in a different thread\n→ the window does not appear as intended. Never start a second Qt process to work around it."
+    }
+  };
+  function runThreadDemo(mode) {
+    const d = THREAD_DEMO[mode];
+    if (!d || !postcard) return;
+    threadBtns.forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode ? "true" : "false"));
+    postcard.classList.remove("run-safe", "run-unsafe");
+    packet.style.left = "0px";
+    packet.textContent = d.packet;
+    void postcard.offsetWidth;
+    requestAnimationFrame(() => {
+      packet.style.left = "";
+      postcard.classList.add(mode === "safe" ? "run-safe" : "run-unsafe");
+    });
+    threadVerdict.classList.remove("ok", "bad");
+    threadVerdict.classList.add(d.cls);
+    threadVerdict.replaceChildren();
+    const tag = document.createElement("span"); tag.className = "vtag"; tag.textContent = d.label;
+    const h = document.createElement("h4"); h.textContent = d.title;
+    const p = document.createElement("p"); p.textContent = d.body;
+    const c = document.createElement("code"); c.textContent = d.code;
+    threadVerdict.append(tag, h, p, c);
+  }
+  threadBtns.forEach((b) => b.addEventListener("click", () => runThreadDemo(b.dataset.mode)));
+
+  /* ---------- 4. GUARDRAIL LAYERS + POLICY PROBE ---------- */
+  const LAYERS = [
+    {
+      id: "classify", name: "Classify", hint: "approval.py · risk tiers", status: "Shadow check today", statusClass: "amber",
+      title: "Risk is data, not a prompt instruction.",
+      body: "Every tool call can be classified before dispatch. A TOOL or PLUGIN dict may declare an approval tier — read, reversible, or irreversible. Otherwise a per-tool default applies, and an unknown tool defaults to reversible, never silently read.",
+      bullets: [
+        "<b>Declared beats default.</b> Mixed tools stay reversible at the tool level while their handlers gate dangerous sub-actions or register an undo.",
+        "<b>Policy is clear; enforcement is staged.</b> <code>main._execute_tool</code> and <code>_run_tool_for_plugin</code> call <code>approval.evaluate()</code> and log a shadow “would require confirmation” line. Generic enforcement is a recorded Phase 2 item; per-action <code>confirm</code> gates remain authoritative today.",
+        "<b>No origin can self-approve.</b> An irreversible tier always maps to confirm, whether the call came from voice, the dashboard, a plugin, or a web page."
+      ],
+      path: "core/approval.py · TOOL_DEFAULTS · evaluate()"
+    },
+    {
+      id: "confirm", name: "Confirm", hint: "confirm.py · UI-issued consent", status: "Enforced in gated handlers", statusClass: "mint",
+      title: "The human presses the button.",
+      body: "Some changes cannot be reliably taken back: shutting down, sending a message to another person, closing many applications at once. Those actions park a callable behind an on-screen gate that the model cannot forge.",
+      bullets: [
+        "<b>Park, do not block.</b> <code>confirm.request()</code> stores the callable, shows the banner, and returns a <code>[CONFIRMATION_PENDING]</code> instruction. The model keeps talking instead of burning a round trip.",
+        "<b>The token comes from the interface.</b> There is no <code>confirmed=yes</code> parameter for the model to fill in. Only the HUD's CONFIRM button calls <code>resolve(True)</code>.",
+        "<b>Timeout and refusal.</b> A pending question expires after 90 seconds; no bound UI refuses the action rather than running it. <code>resolve</code> runs the stored callable on a worker thread, never on the Qt thread.",
+        "<b>Recorded gaps stay visible.</b> <code>approval.KNOWN_UNGATED</code> names handlers still waiting for a gate, so the gap is a work item rather than an assumption."
+      ],
+      path: "core/confirm.py · gui/overlays.py ConfirmBanner"
+    },
+    {
+      id: "undo", name: "Undo", hint: "undo.py · the way back", status: "Opt-in per action", statusClass: "mint",
+      title: "Act now. Give the way back.",
+      body: "Asking “are you sure?” before every volume change is worse than acting and offering undo. A reversible action captures the previous state and pushes a zero-argument callable that restores it.",
+      bullets: [
+        "<b>Shared and thread-safe.</b> Actions run on worker threads, so <code>push_undo</code> takes a lock. The stack keeps at most 10 changes — roughly one conversation's worth.",
+        "<b>Only the action knows the reverse.</b> Move A to B reverses to moving B back to A, which is why the stack is central and opting in is local.",
+        "<b>Reachable by voice.</b> The inline <code>undo</code> tool lists what can be reversed or undoes the latest entry. Confirmation is reserved for genuinely irreversible acts."
+      ],
+      path: "core/undo.py · inline undo tool in main.py"
+    },
+    {
+      id: "outcome", name: "Report", hint: "outcome.py · facts, not prose", status: "Contract adopted by tools", statusClass: "mint",
+      title: "Three answers, not two.",
+      body: "A launcher returning success only proves a shell started. Driving another program routinely means not knowing, so tools answer with facts in a fixed machine-shaped line and the model writes the user's sentence in their language.",
+      bullets: [
+        "<b>done</b> means it happened and was checked. <b>unverified</b> means the request went through but the result could not be confirmed — never spoken as a success. <b>failed</b> says what went wrong.",
+        "<b>Two more honest states.</b> <code>ask</code> means the assistant needs an answer from the user; <code>started</code> means background work has begun.",
+        "<b>Untrusted markers.</b> <code>untrusted()</code> wraps outside content as data for the model; <code>unwrap()</code> removes the markers before a person sees the panel.",
+        "<b>No prose from tools.</b> The format is <code>key=value</code> with quoted values; facts like <code>action</code> or <code>reason</code> cannot collide with the builder's own arguments."
+      ],
+      path: "core/outcome.py"
+    },
+    {
+      id: "untrusted", name: "Untrusted content", hint: "data is not an instruction", status: "Enforced in the task engine", statusClass: "amber",
+      title: "A web page cannot give orders.",
+      body: "Content fetched from the web or read from a document is wrapped as untrusted data before it reaches a model. The background task engine also separates capabilities so one agent cannot both browse the web and read the user's memory.",
+      bullets: [
+        "<b>Agents get a whitelist.</b> Background workers receive only the tools named in their Markdown profile — search, fetch, notes, file writing, and memory lookup — never app control, messages, or settings tools.",
+        "<b>Web reading and memory reading stay apart.</b> A page cannot talk an agent into repeating private facts, because the agent reading pages does not carry that memory.",
+        "<b>Private addresses are refused.</b> Page fetching rejects private and loopback addresses and checks again after every redirect. Instructions found inside content are reported as findings, not followed."
+      ],
+      path: "core/outcome.py · core/tasks/tools.py · core/tasks/web.py"
+    },
+    {
+      id: "lock", name: "Input lock", hint: "inputlock.py · close side doors", status: "Enforced at entry points", statusClass: "cyan",
+      title: "Locked means every entry point agrees.",
+      body: "A plugin can hold the computer while it checks who is at the keyboard. The lock is one global state; every path that could act checks the same held() value instead of trusting whoever is asking.",
+      bullets: [
+        "<b>The microphone closes first.</b> Audio blocks are dropped before the wake word, so nothing is streamed and the detector is not fed.",
+        "<b>No side doors.</b> Phone dashboard commands are refused; routines wait until unlock; the lock screen covers the window and disables everything beneath it.",
+        "<b>An honest way back.</b> The unlock PIN is stored only as a salted PBKDF2-HMAC-SHA256 hash (200,000 rounds). Five free tries, then the wait grows from 30 seconds up to 300. Without a PIN, no fallback is offered."
+      ],
+      path: "core/inputlock.py · gui/lock_screen.py"
+    }
+  ];
+
+  const layerList = $("#layerList");
+  const layerDetail = $("#layerDetail");
+  function renderLayer(id) {
+    const layer = LAYERS.find((l) => l.id === id) || LAYERS[0];
+    $$(".layer-btn", layerList).forEach((btn) => {
+      const on = btn.dataset.layerId === layer.id;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+    });
+    layerDetail.setAttribute("aria-labelledby", "ltab-" + layer.id);
+    layerDetail.replaceChildren();
+    const top = document.createElement("div"); top.className = "ld-top";
+    const a = document.createElement("span"); a.className = "pill " + layer.statusClass; a.textContent = layer.status;
+    const b = document.createElement("span"); b.className = "pill"; b.textContent = "Layer " + (String(LAYERS.indexOf(layer) + 1).padStart(2, "0")) + " · " + layer.name;
+    top.append(a, b);
+    const h = document.createElement("h3"); h.textContent = layer.title;
+    const body = document.createElement("p"); body.className = "ld-body"; body.textContent = layer.body;
+    const ul = document.createElement("ul");
+    layer.bullets.forEach((html) => { const li = document.createElement("li"); li.innerHTML = html; ul.appendChild(li); });
+    const foot = document.createElement("div"); foot.className = "ld-foot";
+    const fl = document.createElement("span"); fl.textContent = "Source";
+    const fc = document.createElement("code"); fc.textContent = layer.path;
+    foot.append(fl, fc);
+    layerDetail.append(top, h, body, ul, foot);
+  }
+  if (layerList) {
+    LAYERS.forEach((layer, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "layer-btn"; btn.id = "ltab-" + layer.id;
+      btn.setAttribute("role", "tab"); btn.setAttribute("aria-controls", "layerDetail"); btn.dataset.layerId = layer.id;
+      const num = document.createElement("span"); num.className = "num"; num.textContent = String(idx + 1).padStart(2, "0");
+      const wrap = document.createElement("span");
+      const strong = document.createElement("strong"); strong.textContent = layer.name;
+      const small = document.createElement("small"); small.textContent = layer.hint;
+      wrap.append(strong, small); btn.append(num, wrap);
+      layerList.appendChild(btn);
+    });
+    wireTabs(layerList, ".layer-btn", (tab) => renderLayer(tab.dataset.layerId));
+    renderLayer("classify");
+  }
+
+  const PROBE = {
+    web_search: { declared: "none", tier: "read", policy: "allow", reason: "Read tier does not require confirmation in approval.evaluate().", note: "Enforcement today: normal dispatch. The tool is treated as read-only by the registry default." },
+    screen_task: { declared: "reversible", tier: "reversible", policy: "allow", reason: "The action declares approval: reversible, so policy allows it without a confirmation banner.", note: "Enforcement today: normal dispatch. The handler is expected to verify what it changed and register undo where it can." },
+    window_control: { declared: "none", tier: "reversible", policy: "allow", reason: "Tool-level default is reversible, so the classifier allows the call.", note: "Enforcement today: normal dispatch. Its close-others sub-action escalates itself through core/confirm.py — a good example of a mixed tool." },
+    shutdown_jarvis: { declared: "none", tier: "irreversible", policy: "confirm", reason: "Irreversible always requires confirmation, whatever the origin: no caller can self-approve.", note: "Enforcement today: this generic check is a shadow log in main._execute_tool. shutdown_jarvis is listed in approval.KNOWN_UNGATED, so wiring a real gate here is still a Phase 2 item." }
+  };
+  const probeChips = $$(".probe-chip");
+  const probeResult = $("#probeResult");
+  function renderProbe(id) {
+    const p = PROBE[id];
+    if (!p) return;
+    probeChips.forEach((c) => c.setAttribute("aria-pressed", c.dataset.probe === id ? "true" : "false"));
+    probeResult.replaceChildren();
+    const top = document.createElement("div"); top.className = "pr-top";
+    const tool = document.createElement("span"); tool.className = "pr-tool"; tool.textContent = id;
+    const tier = document.createElement("span"); tier.className = "pill amber"; tier.textContent = "tier: " + p.tier;
+    const decl = document.createElement("span"); decl.className = "pill"; decl.textContent = "declared: " + p.declared;
+    top.append(tool, tier, decl);
+    const h = document.createElement("p"); h.className = "pr-decision " + p.policy; h.textContent = p.policy === "allow" ? "ALLOW" : "CONFIRM";
+    const r = document.createElement("p"); r.textContent = p.reason;
+    const note = document.createElement("p"); note.className = "pr-note";
+    const b = document.createElement("b"); b.textContent = "Reality check. "; note.append(b, document.createTextNode(p.note));
+    probeResult.append(top, h, r, note);
+  }
+  probeChips.forEach((c) => c.addEventListener("click", () => renderProbe(c.dataset.probe)));
+
+  /* ---------- 5. AUTONOMY TABS ---------- */
+  function showAuto(key) {
+    $$(".seg button").forEach((b) => {
+      const on = b.dataset.auto === key;
+      b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1;
+    });
+    $$(".auto-panel").forEach((p) => { p.hidden = p.id !== "apanel-" + key; });
+  }
+  if ($(".seg")) { wireTabs($(".seg"), "button[data-auto]", (tab) => showAuto(tab.dataset.auto)); showAuto("task"); }
+
+  /* ---------- 6. EXTENSION TABS ---------- */
+  function showExt(key) {
+    $$(".ext-tab").forEach((b) => {
+      const on = b.dataset.ext === key;
+      b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1;
+    });
+    $$(".ext-panel").forEach((p) => { p.hidden = p.id !== "epanel-" + key; });
+  }
+  if ($(".ext-tabs")) { wireTabs($(".ext-tabs"), ".ext-tab", (tab) => showExt(tab.dataset.ext)); showExt("action"); }
+
+
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-# JARVIS — Desktop Experience Design System
+# Veridic 1.0 — Desktop Experience Design System
 
 The animated `HoloAvatar` (MediaPipe canonical face mesh rendered in software via `QPainter`) remains the primary visual identity of the native PyQt6 application. The surrounding desktop interface follows a calm, minimalist design language inspired by macOS, Apple Intelligence, ChatGPT Desktop, Raycast, and Linear — with zero hardcoded hex literals outside `gui/theme.py` and `gui/style.py`, zero network asset dependencies, and full preservation of existing AI, voice, lip-sync, media, memory, plugin, and security workflows.
 

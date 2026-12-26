@@ -14,6 +14,7 @@ from pathlib import Path
 
 from core.telegram_n8n import (
     TELEGRAM_API,
+    answer_callback_query,
     get_bot_token,
     get_chat_id,
     load_config,
@@ -25,6 +26,13 @@ from memory.config_manager import save_setting
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
 _stop = threading.Event()
+_board_prep_cb = None
+
+
+def set_board_prep_callback(cb) -> None:
+    """Register a desktop slot/callable invoked by Telegram `[Open Board Ready]` buttons."""
+    global _board_prep_cb
+    _board_prep_cb = cb
 
 
 def _state_path() -> Path:
@@ -94,6 +102,8 @@ def _help_text() -> str:
             "/backup - create backup and send zip\n"
             "/parent <student> <chat_id> - set parent chat\n"
             "/parents - list parent chat mappings\n"
+            "/myday - today's allotted lectures + next topic\n"
+            "/last <10-A> <Subject> | <topic> - update last taught topic\n"
             "/help - show this help")
 
 
@@ -219,6 +229,19 @@ def _handle_command(text: str, chat_id: str, log=print) -> str:
             return "No parent chats set. Use /parent <student> <chat_id>."
         return "\n".join(f"{k}: {v}" for k, v in sorted(mapping.items()))
 
+    if cmd in ("/myday", "/next", "/last"):
+        from core import school_hub
+        handled, reply = school_hub.handle_teacher_dm(raw, chat_id)
+        if handled:
+            return reply
+        if cmd in ("/myday", "/next"):
+            snap = school_hub.get_hub_snapshot()
+            sched = snap.get("today_schedule") or []
+            if not sched:
+                return "No School Hub lectures scheduled for today."
+            return "\n\n---\n\n".join(item["text"] for item in sched)
+        return "Usage: /last 10-A Maths | Quadratic Formula"
+
     return "Unknown command.\n\n" + _help_text()
 
 
@@ -257,17 +280,56 @@ def _loop(log=print) -> None:
                     _save_state(state)
                 except Exception:
                     pass
+                cb = update.get("callback_query")
+                if isinstance(cb, dict):
+                    cb_id = str(cb.get("id") or "")
+                    cb_data = str(cb.get("data") or "")
+                    cb_msg = cb.get("message") or {}
+                    cb_chat = str((cb_msg.get("chat") or {}).get("id") or "")
+                    from core import school_hub
+                    is_teacher = bool(cb_chat and school_hub.find_teacher_by_chat_id(cb_chat))
+                    if cb_chat and (cb_chat == str(owner_chat) or is_teacher):
+                        handled, toast, reply = school_hub.handle_telegram_callback(
+                            cb_data, chat_id=cb_chat, board_prep_cb=_board_prep_cb,
+                        )
+                        if handled:
+                            answer_callback_query(cb_id, text=toast, timeout=10)
+                            if reply:
+                                send_text(reply, event="school_hub_reply", chat_id=cb_chat, timeout=15)
+                            continue
+                    if cb_id:
+                        answer_callback_query(cb_id, text="Not authorized", timeout=10)
+                    continue
+
                 msg = update.get("message") or update.get("edited_message") or {}
                 chat = msg.get("chat") or {}
                 chat_id = str(chat.get("id") or "")
                 text = str(msg.get("text") or "").strip()
                 if not chat_id or not text:
                     continue
-                if chat_id != str(owner_chat):
+                from core import school_hub
+                is_owner = (chat_id == str(owner_chat))
+                is_teacher = bool(school_hub.find_teacher_by_chat_id(chat_id))
+                if not is_owner and not is_teacher:
                     try:
                         send_text("Not authorized.", event="bot_reply", chat_id=chat_id, timeout=10)
                     except Exception:
                         pass
+                    continue
+                if not is_owner and is_teacher:
+                    handled, reply = school_hub.handle_teacher_dm(text, chat_id)
+                    if not handled:
+                        reply = (
+                            "Teacher commands:\n"
+                            "/myday — today's lectures & next topics\n"
+                            "10-B Maths stopped at <topic> — update progress"
+                        )
+                    send_text(reply, event="school_hub_reply", chat_id=chat_id, timeout=15)
+                    continue
+                # Owner chat also accepts natural "10-B Maths stopped at ..." replies
+                handled, dm_reply = school_hub.handle_teacher_dm(text, chat_id)
+                if handled and not text.startswith("/"):
+                    send_text(dm_reply, event="school_hub_reply", chat_id=chat_id, timeout=15)
                     continue
                 try:
                     reply = _handle_command(text, chat_id, log=log)

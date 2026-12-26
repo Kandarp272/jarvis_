@@ -44,6 +44,8 @@ PLUGIN = {
         "for NCERT Class 10 (Mathematics & Science) or any custom topic, saves them in memory/notes/, and "
         "opens the PDF immediately. Use ONLY when the user explicitly asks for a PDF / notes PDF / study sheet PDF "
         "(e.g. 'make a notes PDF on Quadratic Equations', 'AP ke notes ki PDF banao', 'generate a PDF study sheet'). "
+        "When the user says 'send this notes PDF to Telegram', 'send the recent/latest notes PDF', or 'share that notes PDF on Telegram' "
+        "without requesting a brand-new topic, call action='send_latest' (sends the most recently made PDF in memory/notes/ directly without regenerating). "
         "Do NOT use this when the user asks to write on the board — use board_lessons (action='write') for the Smart Blackboard."
     ),
     "parameters": {
@@ -52,14 +54,14 @@ PLUGIN = {
             "topic": {
                 "type": "STRING",
                 "description": (
-                    "Subject or topic for the notes (e.g. 'Quadratic Equations', 'Arithmetic Progression', "
-                    "'Triangles BPT Theorem', 'Trigonometry', 'Circles', 'Light', 'Electricity', etc.)."
+                    "Subject or topic for the notes (optional for action='send_latest'). "
+                    "E.g. 'Quadratic Equations', 'Arithmetic Progression', 'Triangles BPT Theorem', 'Trigonometry', 'Light', 'Electricity'."
                 ),
             },
             "action": {
                 "type": "STRING",
-                "description": "Action: 'generate' (default - create and display PDF), 'open' (open existing PDF), 'share_telegram'.",
-                "enum": ["generate", "open", "share_telegram"],
+                "description": "Action: 'generate' (default - create and display PDF), 'open' (open existing PDF), 'send_latest' (send most recently made notes PDF to Telegram without regenerating), 'share_telegram' (send existing matching or latest PDF, generating only if missing).",
+                "enum": ["generate", "open", "send_latest", "share_telegram"],
             },
             "share_telegram": {
                 "type": "BOOLEAN",
@@ -70,7 +72,7 @@ PLUGIN = {
                 "description": "Optional recipient Telegram chat ID (defaults to config).",
             },
         },
-        "required": ["topic"],
+        "required": [],
     },
 }
 
@@ -742,6 +744,67 @@ def build_notes_pdf(note_data: Dict[str, Any], out_path: Path) -> Path:
 # MAIN GENERATOR WORKFLOW
 # ═══════════════════════════════════════════════════════════════════════════════
 
+_LATEST_MANIFEST = ".latest_notes.json"
+
+
+def _record_latest_notes(pdf_path: Path, title: str, topic: str,
+                         notes_dir: Path | None = None) -> None:
+    nd = notes_dir or NOTES_DIR
+    try:
+        nd.mkdir(parents=True, exist_ok=True)
+        mf = nd / _LATEST_MANIFEST
+        tmp = mf.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({
+            "path": str(pdf_path.resolve()),
+            "title": str(title or ""),
+            "topic": str(topic or ""),
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(mf)
+    except Exception:
+        pass
+
+
+def _title_from_pdf(p: Path) -> str:
+    stem = re.sub(r"_notes$", "", p.stem, flags=re.IGNORECASE)
+    return re.sub(r"[_\-]+", " ", stem).strip().title() or p.stem
+
+
+def find_latest_notes_pdf(notes_dir: Path | None = None) -> Tuple[Optional[Path], str]:
+    """Return ``(pdf_path, title)`` for the most recently created notes PDF."""
+    nd = notes_dir or NOTES_DIR
+    pdfs = [p for p in nd.glob("*.pdf") if p.is_file()] if nd.is_dir() else []
+    newest_pdf = max(pdfs, key=lambda p: p.stat().st_mtime) if pdfs else None
+
+    mf = nd / _LATEST_MANIFEST
+    if mf.is_file():
+        try:
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            mp = Path(str(meta.get("path") or ""))
+            if mp.is_file():
+                if newest_pdf is None or mp.stat().st_mtime >= newest_pdf.stat().st_mtime:
+                    return mp, str(meta.get("title") or _title_from_pdf(mp))
+        except Exception:
+            pass
+
+    if newest_pdf is not None:
+        return newest_pdf, _title_from_pdf(newest_pdf)
+    return None, ""
+
+
+def send_latest_notes_pdf(chat_id: str = "",
+                          notes_dir: Path | None = None) -> Tuple[bool, str, Optional[Path]]:
+    """Send the most recently generated notes PDF directly to Telegram without regenerating."""
+    pdf_path, title = find_latest_notes_pdf(notes_dir)
+    if pdf_path is None:
+        return False, "No notes PDF found yet. Generate a notes PDF first, then ask me to send it.", None
+    caption = f"📚 Veridic Study Notes: {title}\nLatest generated notes PDF ({pdf_path.name})."
+    ok, detail = _send_telegram_document(pdf_path, caption, chat_id=chat_id)
+    if ok:
+        return True, f"Sent the latest notes PDF '{title}' ({pdf_path.name}) to Telegram.", pdf_path
+    return False, f"Found latest notes PDF '{title}' ({pdf_path.name}), but Telegram send failed: {detail}", pdf_path
+
+
 def generate_notes_pdf(topic: str = "Quadratic Equations", share_telegram: bool = False, chat_id: str = "",
                        share_whatsapp: bool = False, target_phone: str = "") -> Tuple[bool, str, Path, str]:
     """Generates notes PDF, opens on screen, and optionally shares on Telegram."""
@@ -760,6 +823,7 @@ def generate_notes_pdf(topic: str = "Quadratic Equations", share_telegram: bool 
     slug = re.sub(r"[^\w\-_]+", "_", clean_topic.lower()).strip("_")
     pdf_path = NOTES_DIR / f"{slug}_notes.pdf"
     build_notes_pdf(note_data, pdf_path)
+    _record_latest_notes(pdf_path, display_title, clean_topic)
 
     # 3. Open on screen
     _safe_open_file(pdf_path)
@@ -771,6 +835,8 @@ def generate_notes_pdf(topic: str = "Quadratic Equations", share_telegram: bool 
         ok, res = _send_telegram_document(pdf_path, caption, chat_id=chat_id or target_phone)
         if ok:
             tg_msg = " aur Telegram par document share kar diya hai"
+        else:
+            tg_msg = f" (Telegram send failed: {res})"
 
     return True, display_title, pdf_path, tg_msg
 
@@ -786,9 +852,40 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     share_tg = parameters.get("share_telegram", parameters.get("share_whatsapp", False))
     if isinstance(share_tg, str):
         share_tg = share_tg.lower() in ("true", "1", "yes", "share_telegram")
-    if raw_action in ("share_telegram", "share_whatsapp"):
+    if raw_action in ("share_telegram", "share_whatsapp", "send_latest", "send_recent", "share_latest"):
         share_tg = True
     chat_id = str(parameters.get("chat_id") or parameters.get("target_phone") or "").strip()
+
+    # Route "send this/latest notes PDF to Telegram" straight to the most recent PDF!
+    if raw_action in ("send_latest", "send_recent", "share_latest") or (
+        raw_action in ("share_telegram", "share_whatsapp") and not raw_topic
+    ):
+        _ok, result_text, pdf_path = send_latest_notes_pdf(chat_id=chat_id)
+        if player:
+            try:
+                player.write_log(f"Veridic: {result_text}")
+            except Exception:
+                pass
+        return result_text
+
+    # If explicitly asked to share a named topic whose PDF already exists, send that exact file!
+    if raw_action in ("share_telegram", "share_whatsapp") and raw_topic:
+        slug = re.sub(r"[^\w\-_]+", "_", raw_topic.lower()).strip("_")
+        existing = NOTES_DIR / f"{slug}_notes.pdf"
+        if existing.is_file():
+            title = _title_from_pdf(existing)
+            caption = f"📚 Veridic Study Notes: {title}\nNotes PDF ({existing.name})."
+            ok, detail = _send_telegram_document(existing, caption, chat_id=chat_id)
+            result_text = (
+                f"Sent notes PDF '{title}' ({existing.name}) to Telegram."
+                if ok else f"Found '{title}' ({existing.name}), but Telegram send failed: {detail}"
+            )
+            if player:
+                try:
+                    player.write_log(f"Veridic: {result_text}")
+                except Exception:
+                    pass
+            return result_text
 
     if not raw_topic and raw_action in ("open", "generate"):
         raw_topic = "Quadratic Equations"

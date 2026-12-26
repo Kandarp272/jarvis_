@@ -732,6 +732,8 @@ class DashboardServer:
         self._command_queue               = asyncio.Queue()
         self._wake_callback               = None
         self._connect_callback            = None
+        self._backstage_state_cb          = None
+        self._backstage_action_cb         = None
         self._pending_keys: dict[str, float] = {}
         self._throttle                    = _Throttle()
         self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
@@ -742,7 +744,14 @@ class DashboardServer:
         self._bind_error: str = ""
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        self._backstage_html              = _read("backstage.html")
+        self._school_hub_html             = _read("school_hub.html")
         self.app                          = self._build_app()
+
+    def set_backstage_callbacks(self, state_cb=None, action_cb=None) -> None:
+        """Connect private Backstage Glass teacher companion API to the running app."""
+        self._backstage_state_cb = state_cb
+        self._backstage_action_cb = action_cb
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -1040,6 +1049,504 @@ class DashboardServer:
             if self._wake_callback:
                 self._wake_callback()
             return JSONResponse({"ok": True})
+
+        # ── Bundled Veridic Sans webfont (offline LAN serving) ─────────────
+
+        _ALLOWED_FONTS = {
+            "VeridicSans-Regular.woff2": "font/woff2",
+            "VeridicSans-Medium.woff2": "font/woff2",
+            "VeridicSans-Bold.woff2": "font/woff2",
+            "VeridicSansDevanagari-Regular.ttf": "font/ttf",
+            "VeridicSansDevanagari-Medium.ttf": "font/ttf",
+            "VeridicSansDevanagari-Bold.ttf": "font/ttf",
+            "VeridicSansGujarati-Regular.ttf": "font/ttf",
+            "VeridicSansGujarati-Medium.ttf": "font/ttf",
+            "VeridicSansGujarati-Bold.ttf": "font/ttf",
+        }
+
+        @app.get("/veridic-sans.css")
+        async def veridic_sans_css():
+            fp = STATIC_DIR / "veridic-sans.css"
+            if not fp.is_file():
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            return FileResponse(fp, media_type="text/css")
+
+        @app.get("/fonts/{filename}")
+        async def veridic_sans_font(filename: str):
+            mime = _ALLOWED_FONTS.get(filename)
+            if not mime:
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            fp = STATIC_DIR / "fonts" / filename
+            if not fp.is_file():
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            return FileResponse(fp, media_type=mime)
+
+        # ── School Hub (multi-teacher timetable, continuity & proxy API) ────
+
+        @app.get("/school", response_class=HTMLResponse)
+        async def school_hub_page():
+            return HTMLResponse(self._school_hub_html or "<h3>School Hub UI missing.</h3>")
+
+        @app.get("/api/school/snapshot")
+        async def school_snapshot(req: Request, date: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            return JSONResponse(school_hub.get_hub_snapshot(target_date=date or None))
+
+        @app.post("/api/school/teachers")
+        async def school_upsert_teacher(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                rec = school_hub.upsert_teacher(
+                    name=body.get("name", ""),
+                    telegram_chat_id=body.get("telegram_chat_id", ""),
+                    subjects=body.get("subjects"),
+                    teacher_id=body.get("teacher_id", ""),
+                )
+                return JSONResponse({"ok": True, "teacher": rec})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.delete("/api/school/teachers/{teacher_id}")
+        async def school_delete_teacher(req: Request, teacher_id: str):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            ok = school_hub.delete_teacher(teacher_id)
+            return JSONResponse({"ok": ok})
+
+        @app.post("/api/school/sections")
+        async def school_upsert_section(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                rec = school_hub.upsert_section(
+                    name=body.get("name", ""),
+                    grade=body.get("grade", ""),
+                    class_group_chat_id=body.get("class_group_chat_id", ""),
+                )
+                return JSONResponse({"ok": True, "section": rec})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/school/slots")
+        async def school_add_slot(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                days = school_hub.parse_days(body.get("days") if "days" in body else body.get("day", "mon-fri"))
+                created = []
+                for d in days:
+                    created.append(school_hub.add_slot(
+                        day=d,
+                        start_time=body.get("start_time", ""),
+                        end_time=body.get("end_time", ""),
+                        duration_min=int(body.get("duration_min") or 45),
+                        section=body.get("section", ""),
+                        grade=body.get("grade", ""),
+                        subject=body.get("subject", ""),
+                        teacher=body.get("teacher", ""),
+                        teacher_id=body.get("teacher_id", ""),
+                        teacher_chat_id=body.get("teacher_chat_id", ""),
+                        room=body.get("room", ""),
+                        minutes_before=int(body.get("minutes_before") if body.get("minutes_before") is not None else 5),
+                    ))
+                return JSONResponse({"ok": True, "slots": created})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.delete("/api/school/slots/{slot_id}")
+        async def school_delete_slot(req: Request, slot_id: str):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            return JSONResponse({"ok": school_hub.delete_slot(slot_id)})
+
+        @app.post("/api/school/timetable/import-csv")
+        async def school_import_timetable(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                stats = school_hub.import_timetable_csv(str(body.get("csv") or ""))
+                return JSONResponse({"ok": True, "stats": stats})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.get("/api/school/timetable/template")
+        async def school_timetable_template():
+            from core.timetable_excel import ensure_import_folder_assets
+            assets = ensure_import_folder_assets()
+            fp = Path(assets["template"])
+            return FileResponse(
+                fp,
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                filename=fp.name,
+            )
+
+        @app.get("/api/school/timetable/files")
+        async def school_timetable_files(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.timetable_excel import ensure_import_folder_assets, get_import_folder, list_import_files
+            ensure_import_folder_assets()
+            return JSONResponse({"folder": str(get_import_folder()), "files": list_import_files()})
+
+        @app.post("/api/school/timetable/sync-folder")
+        async def school_timetable_sync(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.timetable_excel import sync_timetable_folder
+            body = await req.json() if (req.headers.get("content-length") or "0") != "0" else {}
+            res = sync_timetable_folder(force=bool(body.get("force", False)))
+            return JSONResponse({"ok": True, **res})
+
+        @app.post("/api/school/timetable/import-excel")
+        async def school_import_timetable_excel(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.timetable_excel import get_import_folder, import_timetable_bytes
+            ctype = (req.headers.get("content-type") or "").lower()
+            try:
+                if "multipart/form-data" in ctype and _UPLOAD_OK:
+                    form = await req.form()
+                    up = form.get("file")
+                    if up is None:
+                        return JSONResponse({"ok": False, "error": "Missing Excel file."}, status_code=400)
+                    raw = await up.read()
+                    filename = str(getattr(up, "filename", "timetable.xlsx") or "timetable.xlsx")
+                else:
+                    body = await req.json()
+                    filename = str(body.get("filename") or "timetable.xlsx")
+                    raw = base64.b64decode(body.get("content_b64") or "")
+                ext = Path(filename).suffix.lower()
+                if ext not in (".xlsx", ".xls"):
+                    return JSONResponse({"ok": False, "error": "Only .xlsx or .xls files are supported."}, status_code=400)
+                if len(raw) > 15 * 1024 * 1024:
+                    return JSONResponse({"ok": False, "error": "File exceeds 15 MB limit."}, status_code=400)
+                safe_name = Path(filename).name
+                save_to = get_import_folder() / safe_name
+                save_to.write_bytes(raw)
+                stats = import_timetable_bytes(raw, safe_name)
+                return JSONResponse({"ok": True, "saved_to": str(save_to), "stats": stats})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.get("/api/school/syllabus")
+        async def school_list_syllabus(req: Request, grade: str = "", subject: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            return JSONResponse({"topics": school_hub.list_syllabus(grade=grade, subject=subject)})
+
+        @app.post("/api/school/syllabus/import-csv")
+        async def school_import_syllabus(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                stats = school_hub.import_syllabus_csv(str(body.get("csv") or ""))
+                return JSONResponse({"ok": True, "stats": stats})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/school/progress")
+        async def school_record_progress(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                body = await req.json()
+                rec = school_hub.record_lecture_progress(
+                    section=body.get("section", ""),
+                    subject=body.get("subject", ""),
+                    last_topic=body.get("last_topic", ""),
+                    status=body.get("status", "done"),
+                    next_topic=body.get("next_topic", ""),
+                    teacher_id=body.get("teacher_id", ""),
+                    hw_summary=body.get("hw_summary", ""),
+                    weak_point=body.get("weak_point", ""),
+                    source="web_hub",
+                )
+                return JSONResponse({"ok": True, "log": rec})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.get("/api/school/pacing")
+        async def school_pacing(req: Request, grade: str = "", subject: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            return JSONResponse({"pacing": school_hub.get_pacing_overview(grade=grade, subject=subject)})
+
+        @app.get("/api/school/proxy/suggest")
+        async def school_proxy_suggest(req: Request, slot_id: str = "", date: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                return JSONResponse({"ok": True, **school_hub.find_available_substitutes(slot_id, target_date=date or None)})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.get("/api/school/proxy/absence-plan")
+        async def school_absence_plan(req: Request, teacher: str = "", date: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            try:
+                return JSONResponse({"ok": True, **school_hub.build_absence_cover_plan(teacher, target_date=date or None)})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/school/proxy/auto-assign")
+        async def school_proxy_auto_assign(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            from core.telegram_n8n import send_text
+            try:
+                body = await req.json()
+                px = school_hub.auto_assign_proxy(
+                    slot_id=body.get("slot_id", ""),
+                    proxy_date=body.get("date"),
+                    reason=body.get("reason", ""),
+                )
+                brief = school_hub.build_walk_in_brief(body.get("slot_id", ""), target_date=body.get("date"))
+                tg_ok, tg_detail = False, ""
+                if body.get("send_telegram", True) and px.get("substitute_chat_id"):
+                    tg_ok, tg_detail = send_text(
+                        brief["text"], event="school_hub_proxy",
+                        chat_id=px["substitute_chat_id"], reply_markup=brief["reply_markup"], timeout=10,
+                    )
+                    if tg_ok:
+                        school_hub.mark_proxy_notified(px["proxy_id"])
+                return JSONResponse({"ok": True, "proxy": px, "brief": brief, "telegram_sent": tg_ok, "telegram_detail": tg_detail})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/school/proxy")
+        async def school_assign_proxy(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            from core.telegram_n8n import send_text
+            try:
+                body = await req.json()
+                px = school_hub.assign_proxy(
+                    slot_id=body.get("slot_id", ""),
+                    substitute_teacher=body.get("substitute_teacher", ""),
+                    proxy_date=body.get("date"),
+                    reason=body.get("reason", ""),
+                )
+                brief = school_hub.build_walk_in_brief(body.get("slot_id", ""), target_date=body.get("date"))
+                tg_ok, tg_detail = False, ""
+                if body.get("send_telegram", True) and px.get("substitute_chat_id"):
+                    tg_ok, tg_detail = send_text(
+                        brief["text"], event="school_hub_proxy",
+                        chat_id=px["substitute_chat_id"], reply_markup=brief["reply_markup"], timeout=10,
+                    )
+                    if tg_ok:
+                        school_hub.mark_proxy_notified(px["proxy_id"])
+                return JSONResponse({"ok": True, "proxy": px, "brief": brief, "telegram_sent": tg_ok, "telegram_detail": tg_detail})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/school/alerts/send-brief")
+        async def school_send_brief(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import school_hub
+            from core.telegram_n8n import get_chat_id, load_config, send_text
+            try:
+                body = await req.json()
+                brief = school_hub.build_walk_in_brief(body.get("slot_id", ""), target_date=body.get("date"))
+                target_chat = str(brief.get("teacher_chat_id") or get_chat_id(load_config()) or "").strip()
+                if not target_chat:
+                    return JSONResponse({"ok": False, "error": "No private Telegram chat ID configured for this teacher."}, status_code=400)
+                ok, detail = send_text(
+                    brief["text"], event="school_hub_brief",
+                    chat_id=target_chat, reply_markup=brief["reply_markup"], timeout=10,
+                )
+                return JSONResponse({"ok": ok, "detail": detail, "brief": brief})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        # ── Textbook & Syllabus Markdown Library API ────────────────────────
+
+        @app.get("/api/library/list")
+        async def library_list(req: Request, board: str = "", grade: str = "", subject: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            return JSONResponse({"docs": textbook_library.list_library(board=board, grade=grade, subject=subject)})
+
+        @app.post("/api/library/extract")
+        async def library_extract(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            ctype = (req.headers.get("content-type") or "").lower()
+            try:
+                if "multipart/form-data" in ctype and _UPLOAD_OK:
+                    form = await req.form()
+                    up = form.get("file")
+                    if up is None:
+                        return JSONResponse({"ok": False, "error": "Missing file upload."}, status_code=400)
+                    raw = await up.read()
+                    filename = str(getattr(up, "filename", "chapter.md") or "chapter.md")
+                    board = str(form.get("board") or "NCERT")
+                    grade = str(form.get("grade") or "Grade 10")
+                    subject = str(form.get("subject") or "")
+                    chapter = str(form.get("chapter") or "")
+                    doc_type = str(form.get("doc_type") or "chapter")
+                    refine = str(form.get("refine_with_ai") or "").lower() in ("1", "true", "yes")
+                else:
+                    body = await req.json()
+                    filename = str(body.get("filename") or "chapter.md")
+                    if body.get("content_b64"):
+                        raw = base64.b64decode(body["content_b64"])
+                    else:
+                        raw = str(body.get("text") or "").encode("utf-8")
+                    board = str(body.get("board") or "NCERT")
+                    grade = str(body.get("grade") or "Grade 10")
+                    subject = str(body.get("subject") or "")
+                    chapter = str(body.get("chapter") or "")
+                    doc_type = str(body.get("doc_type") or "chapter")
+                    refine = bool(body.get("refine_with_ai", False))
+                if len(raw) > 25 * 1024 * 1024:
+                    return JSONResponse({"ok": False, "error": "File exceeds 25 MB limit."}, status_code=400)
+                res = await asyncio.to_thread(
+                    textbook_library.extract_document_to_markdown,
+                    filename, raw,
+                    board=board, grade=grade, subject=subject,
+                    chapter=chapter, doc_type=doc_type, refine_with_ai=refine,
+                )
+                return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/library/save")
+        async def library_save(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            try:
+                body = await req.json()
+                ch_no = body.get("chapter_no")
+                res = textbook_library.save_markdown_doc(
+                    str(body.get("markdown") or ""),
+                    board=str(body.get("board") or "NCERT"),
+                    grade=str(body.get("grade") or "Grade 10"),
+                    subject=str(body.get("subject") or "General"),
+                    filename=str(body.get("filename") or ""),
+                    chapter=str(body.get("chapter") or ""),
+                    chapter_no=int(ch_no) if str(ch_no or "").isdigit() else None,
+                    doc_type=str(body.get("doc_type") or "chapter"),
+                    source_file=str(body.get("source_file") or ""),
+                    sync_syllabus=bool(body.get("sync_syllabus", True)),
+                )
+                return JSONResponse({"ok": True, "doc": res})
+            except Exception as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.get("/api/library/chapter")
+        async def library_read_chapter(req: Request, path: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            try:
+                return JSONResponse({"ok": True, **textbook_library.read_chapter(path)})
+            except FileNotFoundError:
+                return JSONResponse({"ok": False, "error": "Not found"}, status_code=404)
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.delete("/api/library/chapter")
+        async def library_delete_chapter(req: Request, path: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            try:
+                return JSONResponse({"ok": textbook_library.delete_chapter(path)})
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @app.post("/api/library/sync-syllabus")
+        async def library_sync(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            body = await req.json() if (req.headers.get("content-length") or "0") != "0" else {}
+            count = textbook_library.sync_library_to_syllabus(
+                board=str(body.get("board") or ""),
+                grade=str(body.get("grade") or ""),
+                subject=str(body.get("subject") or ""),
+            )
+            return JSONResponse({"ok": True, "synced_topics": count})
+
+        @app.get("/api/library/search")
+        async def library_search(req: Request, q: str = "", board: str = "", grade: str = "", subject: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import textbook_library
+            return JSONResponse({"hits": textbook_library.search_library(q, board=board, grade=grade, subject=subject)})
+
+        # ── Backstage Glass (private teacher companion over local LAN) ──────
+
+        @app.get("/backstage", response_class=HTMLResponse)
+        async def backstage_page():
+            return HTMLResponse(self._backstage_html or "<h3>Backstage Glass missing.</h3>")
+
+        @app.get("/api/backstage/state")
+        async def backstage_state(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if callable(self._backstage_state_cb):
+                try:
+                    return JSONResponse(self._backstage_state_cb())
+                except Exception as exc:
+                    return JSONResponse({"error": str(exc)}, status_code=500)
+            from core.ambient_stage import get_ambient
+            from core.exit_quiz import latest_quiz_digest
+            from core.live_teacher import get_controller, get_laser_matcher
+            return JSONResponse({
+                "lesson": get_controller().snapshot(),
+                "ambient": get_ambient().snapshot(),
+                "cues": get_laser_matcher().armed_cues(),
+                "quiz_digest": latest_quiz_digest(),
+            })
+
+        @app.post("/api/backstage/action")
+        async def backstage_action(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"error": "Object payload required"}, status_code=400)
+            if callable(self._backstage_action_cb):
+                try:
+                    res = await asyncio.to_thread(self._backstage_action_cb, body)
+                    state = self._backstage_state_cb() if callable(self._backstage_state_cb) else None
+                    if state is not None:
+                        asyncio.create_task(self.broadcast({"type": "backstage_state", "state": state}))
+                    return JSONResponse({"ok": True, "message": str(res or ""), "state": state})
+                except Exception as exc:
+                    return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+            return JSONResponse({"ok": False, "error": "Backstage controller not attached"}, status_code=503)
 
         # ── Phone mic real-time audio → Gemini Live ──────────────────────────
 

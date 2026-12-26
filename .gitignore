@@ -28,16 +28,37 @@ config/whatsapp_web/
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
 memory/*.db
+memory/*.db-wal
+memory/*.db-shm
 memory/routines.json
 memory/routines.json.tmp
+memory/automation_state.json
+memory/notices_state.json
+memory/telegram_bot_state.json
+memory/study_cache.json
+memory/study_log.json
+memory/exit_quiz_history.json
+memory/timetable.json
 memory/tasks/
 memory/screen_tasks/
+# User-imported textbook PDFs & converted Markdown chapters
+memory/library/
+# User-dropped Excel timetables (keep only the official template & README)
+memory/timetable_imports/*
+!memory/timetable_imports/Veridic_Timetable_Template.xlsx
+!memory/timetable_imports/README.md
+# Generated notes PDFs & manifests
+memory/notes/
 
 # ── Python build noise ────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.tmp
+.pytest_cache/
+~$*.xlsx
+~$*.xls
 build/
 dist/
 *.egg-info/
@@ -73,5 +94,8 @@ providers/voices/
 # ── Classroom attendance data ────────────────────────────────────────────────
 # Encrypted face templates, consent records, sessions and exports
 memory/attendance/
+memory/tejas_attendance.json
+memory/tejas_faces.json
 # Saved Smart Blackboard lessons (board drawings, PDFs, summaries)
 memory/board_lessons/
+board_lessons/

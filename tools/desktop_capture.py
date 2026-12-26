@@ -55,7 +55,7 @@ def main():
         capture("sidebar", win)
         win._nav_rail.fold(False, False)
         win._log_sig.emit("You: How do I count the lines in a Python file?")
-        win._log_sig.emit("JARVIS: Open the file and iterate over its lines.\n\n```python\nwith open('example.py') as source:\n    count = sum(1 for line in source)\n```")
+        win._log_sig.emit(f"{win._assistant_name}: Open the file and iterate over its lines.\n\n```python\nwith open('example.py') as source:\n    count = sum(1 for line in source)\n```")
         win._set_chat_open(True)
         capture("conversation", win)
         win._main_split.setSizes([320, max(520, win.width() - 356), 0])

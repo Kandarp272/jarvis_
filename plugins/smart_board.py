@@ -1,5 +1,4 @@
 """Veridic Plugin: Voice-Controlled Classroom Smart Board, Note 3 & Presentation Controller.
-
 Provides hands-free control of classroom Note 3 (EasiNote) interactive whiteboard software,
 PowerPoint presentations, and PDF slides:
 - Realistic handwritten chalkboard notes generation and live clipboard paste into Note 3 (Ctrl+V)
@@ -9,9 +8,10 @@ PowerPoint presentations, and PDF slides:
 - Digital whiteboard launcher and clean session management
 """
 from __future__ import annotations
-
 import ctypes
 import io
+import math
+import tempfile
 import os
 import re
 import subprocess
@@ -19,9 +19,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-
 from PIL import Image, ImageDraw, ImageFont
-
 try:
     import win32clipboard
     _HAS_WIN32CLIPBOARD = True
@@ -32,9 +30,9 @@ PLUGIN = {
     "name": "smart_board",
     "description": (
         "Voice-controlled Classroom Smart Board & Presentation Controller. Writes accurate handwritten notes "
-        "directly onto the built-in Smart Blackboard (does NOT generate a PDF — use notes_generator only when "
-        "the user asks for a PDF). Also supports open_whiteboard, new_page, clear_screen, save, and presentation "
-        "controls (next, previous, start, exit, black_screen, white_screen, laser_pointer, pen, eraser, arrow)."
+        "directly onto the built-in Smart Blackboard. Also supports open_whiteboard, new_page, clear_screen, save, "
+        "presentation controls (next, previous, start, exit, black_screen, white_screen, laser_pointer, pen, eraser, arrow), "
+        "side-by-side diagram+notes, live graph plotter, step-by-step reveal, and voice-to-PDF snapshot + class share."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -42,14 +40,15 @@ PLUGIN = {
             "action": {
                 "type": "STRING",
                 "description": (
-                    "Smart board action: 'handwritten_notes' (generate and paste handwritten notes onto Note 3), "
-                    "'open_whiteboard' (launch Note 3/smart board), 'next' (advance page/slide), "
-                    "'previous' (previous page/slide), 'new_page' (add new blank page in Note 3), "
-                    "'pen' (activate drawing pen/marker), 'eraser' (activate eraser), "
-                    "'clear_screen' (clear canvas/board), 'save' (save whiteboard session), "
-                    "'close_whiteboard' (close Note 3), 'start' (fullscreen slideshow/presentation), "
-                    "'exit' (exit presentation/desktop mode), 'black_screen' (blackboard screen), "
-                    "'white_screen' (whiteboard screen), 'laser_pointer' (laser cursor), 'arrow' (standard pointer)."
+                    "Smart board action: 'handwritten_notes' (generate and paste handwritten notes onto Note 3 or animate "
+                    "them on the built-in Smart Blackboard), 'open_whiteboard' (launch Note 3/smart board), 'next' (advance page/slide), "
+                    "'previous' (previous page/slide), 'new_page' (add new blank page), 'pen' (activate drawing pen/marker), "
+                    "'eraser' (activate eraser), 'clear_screen' (clear canvas/board), 'save' (save whiteboard session), "
+                    "'close_whiteboard' (close Note 3), 'start' (fullscreen slideshow/presentation), 'exit' (exit presentation/desktop mode), "
+                    "'black_screen' (blackboard screen), 'white_screen' (whiteboard screen), 'laser_pointer' (laser cursor), "
+                    "'arrow' (standard pointer), 'side_by_side' (diagram on left + notes on right), 'plot_graph' (plot y = f(x) with "
+                    "roots/vertex/intersections), 'next_step' (reveal next line of a queued derivation), 'send_board_pdf' (export the board as PDF "
+                    "and send to the class on Telegram/WhatsApp)."
                 ),
                 "enum": [
                     "handwritten_notes",
@@ -71,12 +70,16 @@ PLUGIN = {
                     "last",
                     "open_whiteboard",
                     "open_presentation",
+                    "side_by_side",
+                    "plot_graph",
+                    "next_step",
+                    "send_board_pdf",
                 ],
             },
             "topic": {
                 "type": "STRING",
                 "description": (
-                    "Subject or topic for handwritten notes on Note 3 (e.g. 'Quadratic Equations', "
+                    "Subject or topic for handwritten notes on Note 3 / Smart Blackboard (e.g. 'Quadratic Equations', "
                     "'Arithmetic Progression', 'Triangles BPT Theorem', 'Trigonometry', 'Circles', 'Newton Laws', etc.)."
                 ),
             },
@@ -92,11 +95,22 @@ PLUGIN = {
                 "type": "STRING",
                 "description": "Number of slides to skip or move forward/backward (default: 1).",
             },
+            "second_equation": {
+                "type": "STRING",
+                "description": "Optional second equation f(x) = g(x) when plotting two curves and their intersection.",
+            },
+            "chat_target": {
+                "type": "STRING",
+                "description": "Optional chat/chat_id target for the class share. Defaults to the configured classroom group.",
+            },
+            "reveal_all": {
+                "type": "STRING",
+                "description": "When true for next_step, flush the whole queued derivation at once.",
+            },
         },
         "required": ["action"],
     },
 }
-
 # Windows Virtual Key Codes
 VK_ESCAPE = 0x1B
 VK_SPACE = 0x20
@@ -124,12 +138,9 @@ VK_P = 0x50       # 'P' (Pen)
 VK_S = 0x53       # 'S' (Save)
 VK_V = 0x56       # 'V' (Paste in Note 3)
 VK_W = 0x57       # 'W'
-
 BASE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 WHITEBOARD_NOTES_DIR = BASE_DIR / "memory" / "whiteboard_notes"
 WHITEBOARD_NOTES_DIR.mkdir(parents=True, exist_ok=True)
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # WINDOWS HELPERS & WHITEBOARD CONTROLS
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -152,7 +163,6 @@ def _clean_stale_note_locks() -> None:
     except Exception:
         pass
 
-
 def _focus_presentation_window() -> bool:
     """Attempt to bring any active Note 3, smart board, presentation window to foreground."""
     if sys.platform != "win32":
@@ -160,27 +170,22 @@ def _focus_presentation_window() -> bool:
     try:
         user32 = ctypes.windll.user32
         target_hwnds = []
-
         def enum_cb(hwnd, lparam):
             if user32.IsWindowVisible(hwnd):
                 length = user32.GetWindowTextLengthW(hwnd)
                 buff = ctypes.create_unicode_buffer(length + 1)
                 user32.GetWindowTextW(hwnd, buff, length + 1)
                 title = buff.value.lower()
-                
                 pid = ctypes.c_ulong()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                
                 # Check title keywords
                 for keyword in ("note", "easinote", "easirunner", "powerpoint", "slide show", "slides", "acrobat", "foxit", "pdf", "whiteboard", "paint"):
                     if keyword in title:
                         target_hwnds.append((hwnd, buff.value))
                         return True
             return True
-
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
         user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
-
         if target_hwnds:
             hwnd = target_hwnds[0][0]
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
@@ -190,7 +195,6 @@ def _focus_presentation_window() -> bool:
     except Exception:
         pass
     return False
-
 
 def _press_key(vk: int, repeat: int = 1, delay: float = 0.05) -> None:
     """Simulate single key press with optional repetition."""
@@ -202,7 +206,6 @@ def _press_key(vk: int, repeat: int = 1, delay: float = 0.05) -> None:
         time.sleep(delay)
         user32.keybd_event(vk, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
         time.sleep(0.05)
-
 
 def _hotkey(*vks: int) -> None:
     """Simulate key combination press (e.g. Ctrl + P)."""
@@ -216,7 +219,6 @@ def _hotkey(*vks: int) -> None:
         user32.keybd_event(vk, 0, 0x0002, 0)
         time.sleep(0.02)
 
-
 def _safe_open_file(filepath: Path | str) -> bool:
     """Safely open any file, document, or presentation without crashing or raising Errno 22."""
     try:
@@ -226,7 +228,6 @@ def _safe_open_file(filepath: Path | str) -> bool:
         if sys.platform != "win32":
             subprocess.Popen(["xdg-open", str(p)])
             return True
-
         # 1. Explorer launcher (safest on Windows, never throws Errno 22)
         try:
             subprocess.Popen(
@@ -236,14 +237,12 @@ def _safe_open_file(filepath: Path | str) -> bool:
             return True
         except Exception:
             pass
-
         # 2. os.startfile with strict error shield
         try:
             os.startfile(str(p))
             return True
         except Exception:
             pass
-
         # 3. cmd /c start fallback
         try:
             subprocess.Popen(
@@ -258,11 +257,9 @@ def _safe_open_file(filepath: Path | str) -> bool:
         print(f"[smart_board] _safe_open_file failed: {e}")
     return False
 
-
 def _launch_whiteboard() -> tuple[bool, str]:
     """Launch Note 3 / EasiNote smart board, or fallback to MS Whiteboard / MS Paint."""
     _clean_stale_note_locks()
-
     # 1. Primary: Launch Note 3 / EasiNote Interactive Whiteboard
     note_candidates = [
         Path(r"C:\Users\Public\Desktop\Note.lnk"),
@@ -282,23 +279,19 @@ def _launch_whiteboard() -> tuple[bool, str]:
                 return True, "Note 3 Interactive Smart Board"
             except Exception as e:
                 print(f"[smart_board] Note 3 launch failed: {e}")
-
     try:
         # 2. Secondary: Microsoft Whiteboard URI
         os.startfile("ms-whiteboard:")
         return True, "Microsoft Whiteboard"
     except Exception:
         pass
-
     try:
         # 3. Tertiary: MS Paint digital canvas
         subprocess.Popen(["mspaint.exe"])
         return True, "Digital Canvas"
     except Exception:
         pass
-
     return False, ""
-
 
 def _copy_image_to_clipboard(img: Image.Image) -> bool:
     """Put PIL image into Windows clipboard in CF_DIB format for instant pasting."""
@@ -310,7 +303,6 @@ def _copy_image_to_clipboard(img: Image.Image) -> bool:
             img.convert("RGB").save(output, "BMP")
             data = output.getvalue()[14:]  # Remove 14-byte BMP header to obtain DIB
             output.close()
-
             win32clipboard.OpenClipboard()
             try:
                 win32clipboard.EmptyClipboard()
@@ -320,7 +312,6 @@ def _copy_image_to_clipboard(img: Image.Image) -> bool:
                 win32clipboard.CloseClipboard()
     except Exception as e:
         print(f"[smart_board] win32clipboard failed: {e}")
-
     # Fallback via temporary file + PowerShell clipboard
     try:
         temp_path = WHITEBOARD_NOTES_DIR / "_temp_clipboard.bmp"
@@ -331,12 +322,9 @@ def _copy_image_to_clipboard(img: Image.Image) -> bool:
     except Exception as e2:
         print(f"[smart_board] PowerShell clipboard fallback failed: {e2}")
         return False
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # HIGH-SPEED OFFLINE CURRICULUM BANK & DYNAMIC NOTE GENERATOR
 # ═══════════════════════════════════════════════════════════════════════════════
-
 OFFLINE_NOTE_BANK: Dict[str, Dict[str, Any]] = {
     "quadratic": {
         "title": "QUADRATIC EQUATIONS (NCERT CH 4)",
@@ -596,7 +584,6 @@ OFFLINE_NOTE_BANK: Dict[str, Dict[str, Any]] = {
     }
 }
 
-
 def _match_curriculum_topic(query: str) -> Optional[Dict[str, Any]]:
     """Match student query to rich offline curriculum bank."""
     q = query.lower().strip()
@@ -631,7 +618,6 @@ def _match_curriculum_topic(query: str) -> Optional[Dict[str, Any]]:
         return OFFLINE_NOTE_BANK["electricity"]
     return None
 
-
 def _get_font(name: str, size: int, bold: bool = False) -> ImageFont.ImageFont:
     """Load native Windows handwriting or system font with clean fallbacks."""
     candidates = [
@@ -648,7 +634,6 @@ def _get_font(name: str, size: int, bold: bool = False) -> ImageFont.ImageFont:
             except Exception:
                 pass
     return ImageFont.load_default()
-
 
 def _wrap_text_lines(text: str, font: ImageFont.ImageFont, max_width: int, draw: ImageDraw.ImageDraw) -> List[str]:
     """Wrap long text lines cleanly within a maximum pixel width."""
@@ -673,48 +658,39 @@ def _wrap_text_lines(text: str, font: ImageFont.ImageFont, max_width: int, draw:
         lines.append(" ".join(curr))
     return lines
 
-
 def _render_handwritten_chalkboard(topic_title: str, note_data: Dict[str, Any]) -> Image.Image:
     """Render a realistic, ultra-high-resolution chalkboard note card for Note 3."""
     width, height = 1600, 1000
     img = Image.new("RGB", (width, height), color=(18, 32, 24))
     draw = ImageDraw.Draw(img)
-
     # Chalkboard double border
     draw.rectangle([20, 20, width - 20, height - 20], outline=(60, 90, 70), width=3)
     draw.rectangle([28, 28, width - 28, height - 28], outline=(40, 62, 48), width=1)
-
     font_badge = _get_font("segoeprb.ttf", 16, bold=True)
     font_title = _get_font("segoeprb.ttf", 40, bold=True)
     font_sec = _get_font("segoeprb.ttf", 22, bold=True)
     font_body = _get_font("Inkfree.ttf", 25)
     font_formula = _get_font("segoeprb.ttf", 27, bold=True)
     font_small = _get_font("Inkfree.ttf", 19)
-
     # Top Bar Header Badge
     badge_text = note_data.get("badge", "CLASSROOM SMART BOARD  |  NOTE 3")
     draw.rounded_rectangle([50, 40, 420, 68], radius=6, fill=(30, 52, 40), outline=(75, 115, 90), width=1)
     draw.text((65, 44), badge_text, font=font_badge, fill=(160, 200, 180))
-
     # Topic Title
     clean_title = f"TOPIC: {topic_title.upper()}"
     draw.text((50, 80), clean_title, font=font_title, fill=(255, 224, 102))
     draw.line([(50, 138), (width - 50, 138)], fill=(65, 100, 78), width=2)
-
     cursor_y = 155
-
     # Section 1: Core Intuition
     draw.rounded_rectangle([50, cursor_y, 240, cursor_y + 28], radius=4, fill=(35, 60, 80))
     draw.text((60, cursor_y + 3), "1. CORE INTUITION", font=font_badge, fill=(147, 197, 253))
     cursor_y += 38
-
     for line in note_data.get("intuition", []):
         wrapped = _wrap_text_lines(line, font_body, width - 120, draw)
         for w_line in wrapped:
             draw.text((70, cursor_y), w_line, font=font_body, fill=(241, 245, 249))
             cursor_y += 32
     cursor_y += 12
-
     # Section 2: Master Formulas & Standard Forms Box
     box_start_y = cursor_y
     raw_formulas = note_data.get("formulas", [])
@@ -724,46 +700,36 @@ def _render_handwritten_chalkboard(topic_title: str, note_data: Dict[str, Any]) 
             wrapped_formulas.append((idx, w_line))
     box_height = 48 + (max(1, len(wrapped_formulas)) * 38) + 16
     draw.rectangle([50, box_start_y, width - 50, box_start_y + box_height], fill=(24, 42, 32), outline=(253, 224, 71), width=2)
-
     draw.rounded_rectangle([65, box_start_y + 10, 360, box_start_y + 34], radius=4, fill=(70, 60, 20))
     draw.text((75, box_start_y + 12), "2. MASTER FORMULAS & FORMS", font=font_badge, fill=(253, 224, 71))
-
     f_y = box_start_y + 44
     for idx, f in wrapped_formulas:
         color = (255, 224, 102) if idx == 0 else ((125, 211, 252) if idx == 1 else (255, 255, 255))
         draw.text((80, f_y), f, font=font_formula, fill=color)
         f_y += 38
-
     cursor_y = box_start_y + box_height + 18
-
     # Section 3: Step-by-Step Solving Algorithm
     draw.rounded_rectangle([50, cursor_y, 340, cursor_y + 28], radius=4, fill=(25, 60, 40))
     draw.text((60, cursor_y + 3), "3. STEP-BY-STEP ALGORITHM", font=font_badge, fill=(134, 239, 172))
     cursor_y += 38
-
     for line in note_data.get("steps", []):
         wrapped = _wrap_text_lines(line, font_body, width - 120, draw)
         for w_line in wrapped:
             draw.text((70, cursor_y), w_line, font=font_body, fill=(241, 245, 249))
             cursor_y += 30
     cursor_y += 12
-
     # Section 4: CBSE Board Traps & Tips
     draw.rounded_rectangle([50, cursor_y, 320, cursor_y + 28], radius=4, fill=(70, 30, 30))
     draw.text((60, cursor_y + 3), "4. CBSE BOARD EXAM TRAPS", font=font_badge, fill=(252, 165, 165))
     cursor_y += 36
-
     for line in note_data.get("traps", []):
         wrapped = _wrap_text_lines(line, font_body, width - 120, draw)
         for w_line in wrapped:
             draw.text((70, cursor_y), w_line, font=font_body, fill=(254, 202, 202))
             cursor_y += 29
-
     # Watermark Footer
     draw.text((50, height - 55), "Handwritten Notes generated by Veridic 1.0  |  Note 3 Smart Board  |  Clipboard: Ready to Paste (Ctrl+V)", font=font_small, fill=(110, 140, 120))
-
     return img
-
 
 def _synthesize_custom_notes(topic: str, content: str = "") -> Dict[str, Any]:
     """Generates accurate structured note data via Gemini REST or returns an honest offline notice."""
@@ -789,7 +755,6 @@ def _synthesize_custom_notes(topic: str, content: str = "") -> Dict[str, Any]:
                 if isinstance(val, str) and val.strip():
                     return [val.strip()]
                 return []
-
             return {
                 "title": str(resp.get("title") or topic.upper()).strip().upper(),
                 "badge": "VERIDIC SMART BOARD  |  CLASSROOM NOTES",
@@ -800,7 +765,6 @@ def _synthesize_custom_notes(topic: str, content: str = "") -> Dict[str, Any]:
             }
     except Exception as e:
         print(f"[smart_board] Gemini custom notes unavailable: {e}")
-
     # Never fabricate placeholder formulas like "Parameter A" or "SI units"
     if raw_lines:
         return {
@@ -811,7 +775,6 @@ def _synthesize_custom_notes(topic: str, content: str = "") -> Dict[str, Any]:
             "steps": raw_lines[3:8],
             "traps": [],
         }
-
     return {
         "title": topic.upper(),
         "badge": "VERIDIC SMART BOARD  |  OFFLINE",
@@ -826,7 +789,6 @@ def _synthesize_custom_notes(topic: str, content: str = "") -> Dict[str, Any]:
         ],
         "traps": [],
     }
-
 
 def _format_notes_for_board(note_data: Dict[str, Any]) -> str:
     """Flatten structured chalkboard note JSON into clean handwritten lines for SmartBlackboard."""
@@ -847,12 +809,355 @@ def _format_notes_for_board(note_data: Dict[str, Any]) -> str:
         blocks.append("Common Mistakes:")
         blocks.extend(str(ln).strip() for ln in note_data["traps"] if str(ln).strip())
     return "\n".join(blocks).strip()
+_H_EX = re.compile(r"^y\s*=\s*(.+)$", re.I)
 
+def _parse_equation(expr: str) -> dict[str, Any] | None:
+    """Turn 'y = x^2 - 4x + 3' into a callable f(x) over a small numeric grid.
+    Returns ``{"expr": cleaned_lhs, "f": callable, "raw": original_string}`` or ``None``.
+    """
+    s = str(expr or "").strip()
+    if not s:
+        return None
+    m = _H_EX.match(s) or re.match(r"^f\s*\(\s*x\s*\)\s*=\s*(.+)$", s, re.I)
+    if not m:
+        return None
+    body = m.group(1).strip()
+    try:
+        src = body
+        src = src.replace("^", "**")
+        src = re.sub(r"(?<!\w)E([+-]?\d+)", r"*10**\1", src)
+        code = compile(src, "<eq>", "eval")
+        def _f(x: float) -> float:
+            try:
+                return float(eval(code, {"__builtins__": {}}, {"x": x, "math": math}))
+            except Exception:
+                return float("nan")
+        return {"expr": body, "f": _f, "raw": s}
+    except Exception:
+        return None
+
+def _plot_equation(spec: dict[str, Any]) -> dict[str, Any] | None:
+    """Build a chalk vector diagram spec for one equation like y = x^2 - 4x + 3.
+    Computes numeric roots, vertex, and, when a second curve is present, its intersection.
+    The result is a diagram a teacher would draw by hand over a 1600x900 chalkboard.
+    """
+    expr = _parse_equation(spec.get("equation") or "")
+    if not expr:
+        return None
+    second = _parse_equation(spec.get("second_equation") or "")
+    W, H = 1600.0, 900.0
+    # Reasonable viewport: x in [-12, 12] scaled to most of the board width,
+    # y auto-scaled so the curve is visible and not clipped at the edges.
+    x_lo, x_hi = -12.0, 12.0
+    xs = [x_lo + (x_hi - x_lo) * i / 400.0 for i in range(401)]
+    ys = [expr["f"](x) for x in xs]
+    finite = [y for y in ys if math.isfinite(y)]
+    if not finite:
+        return None
+    y_lo = min(finite)
+    y_hi = max(finite)
+    y_pad = max(2.0, (y_hi - y_lo) * 0.18)
+    y_lo -= y_pad
+    y_hi += y_pad
+    if y_hi - y_lo < 1e-6:
+        y_lo -= 3.0
+        y_hi += 3.0
+    # World -> board coordinate transform
+    pad_x = 150.0
+    pad_y = 120.0
+    plot_w = W - 2 * pad_x
+    plot_h = H - 2 * pad_y
+    def _to_board(x: float, y: float) -> tuple[float, float]:
+        bx = pad_x + (x - x_lo) / (x_hi - x_lo) * plot_w
+        # board y grows downward; flip so y_hi sits near the top of the plot
+        by = pad_y + (y_hi - y) / (y_hi - y_lo) * plot_h
+        return bx, by
+    shapes: list[dict[str, Any]] = []
+    strokes: list[dict[str, Any]] = []
+    texts: list[dict[str, Any]] = []
+    # Axes through the origin in world space, drawn in board space
+    ox, oy = _to_board(0.0, 0.0)
+    # x-axis (only within plot bounds so crossing is visible)
+    xa0, xa1 = _to_board(x_lo, 0.0), _to_board(x_hi, 0.0)
+    if xa0[1] <= H + 50 and xa1[1] <= H + 50 and xa0[1] >= -50 and xa1[1] >= -50:
+        shapes.append({
+            "kind": "line", "x1": xa0[0], "y1": xa0[1], "x2": xa1[0], "y2": xa1[1],
+            "color": "chalk", "width": 3.0,
+        })
+    ya0, ya1 = _to_board(0.0, y_lo), _to_board(0.0, y_hi)
+    if ya0[0] <= W + 50 and ya1[0] <= W + 50 and ya0[0] >= -50 and ya1[0] >= -50:
+        shapes.append({
+            "kind": "line", "x1": ya0[0], "y1": ya0[1], "x2": ya1[0], "y2": ya1[1],
+            "color": "chalk", "width": 3.0,
+        })
+    # Axis tick labels (a few nice round numbers) so the scale reads like a real graph
+    tick_xs: list[float] = []
+    step = 1.0
+    if x_hi - x_lo > 10:
+        step = 2.0
+    t = math.ceil(x_lo / step) * step
+    while t <= x_hi + 1e-9:
+        tick_xs.append(t)
+        t += step
+    tick_ys: list[float] = []
+    y_step = 1.0
+    y_range = y_hi - y_lo
+    if y_range > 6:
+        y_step = 2.0
+    if y_range > 20:
+        y_step = 5.0
+    if y_range > 60:
+        y_step = 10.0
+    yt = math.ceil(y_lo / y_step) * y_step
+    while yt <= y_hi + 1e-9:
+        tick_ys.append(yt)
+        yt += y_step
+    for tx in tick_xs:
+        if abs(tx) < 1e-6:
+            continue
+        bx, by = _to_board(tx, 0.0)
+        if 0 <= by <= H:
+            texts.append(_lbl((f"{tx:g}" if tx == int(tx) else f"{tx}"), bx, by + 14.0, 17, "chalk", 70.0))
+    for ty in tick_ys:
+        if abs(ty) < 1e-6:
+            continue
+        bx, by = _to_board(0.0, ty)
+        if 0 <= bx <= W:
+            texts.append(_lbl((f"{ty:g}" if ty == int(ty) else f"{ty}"), bx - 22.0, by, 17, "chalk", 70.0))
+    texts.append(_lbl("x", _to_board(x_hi - 8.0, 0.0)[0], _to_board(x_hi - 8.0, 0.0)[1] + 22.0, 20, "chalk", 80.0))
+    texts.append(_lbl("y", _to_board(0.0, y_hi - 6.0)[0] - 30.0, _to_board(0.0, y_hi - 6.0)[1], 20, "chalk", 80.0))
+    def _curve_points(f: dict[str, Any]) -> list[list[float]]:
+        pts: list[list[float]] = []
+        for x in xs:
+            y = f["f"](x)
+            if not math.isfinite(y):
+                pts.clear()
+                continue
+            if y < y_lo - 1 or y > y_hi + 1:
+                pts.clear()
+                continue
+            bx, by = _to_board(x, y)
+            if not pts:
+                pts.append([bx, by])
+            else:
+                # break long visual jumps so the curve does not ink a diagonal across the board
+                if abs(bx - pts[-1][0]) > 22.0 or abs(by - pts[-1][1]) > 22.0:
+                    pts.append([bx, by])
+                else:
+                    pts[-1] = [bx, by]
+        return pts
+    curve = _curve_points(expr)
+    if curve:
+        strokes.append(_curve("", curve, "blue", 4.0))
+    roots: list[float] = []
+    vertex: dict[str, float] | None = None
+    ax2, ax1, ax0 = 0.0, 0.0, 0.0
+    m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*\*?\s*x\^?2\s*([+-]\s*\d+(?:\.\d+)?)\s*\*?\s*x\s*([+-]\s*\d+(?:\.\d+)?)\s*$", expr["expr"], re.I)
+    if m:
+        def _num(t: str) -> float:
+            return float(t.replace(" ", ""))
+        ax2 = _num(m.group(1))
+        ax1 = _num(m.group(2))
+        ax0 = _num(m.group(3))
+    else:
+        # Fallback numeric quadratic read from the sampled curve itself
+        try:
+            y0, y1, y2 = expr["f"](-1.0), expr["f"](0.0), expr["f"](1.0)
+            if all(math.isfinite(v) for v in (y0, y1, y2)):
+                ax0 = y1
+                ax1 = (y2 - y0) / 2.0
+                ax2 = (y0 + y2 - 2.0 * y1) / 2.0
+        except Exception:
+            pass
+    def _roots_of(a: float, b: float, c: float) -> list[float]:
+        out: list[float] = []
+        if abs(a) < 1e-9:
+            if abs(b) > 1e-9:
+                r = -c / b
+                if x_lo - 1.0 <= r <= x_hi + 1.0:
+                    out.append(r)
+            return out
+        d = b * b - 4.0 * a * c
+        if d < -1e-6:
+            return out
+        sd = math.sqrt(max(0.0, d))
+        r1 = (-b - sd) / (2.0 * a)
+        r2 = (-b + sd) / (2.0 * a)
+        for r in (r1, r2):
+            if x_lo - 1.0 <= r <= x_hi + 1.0:
+                out.append(r)
+        return out
+    if abs(ax2) > 1e-9:
+        roots = _roots_of(ax2, ax1, ax0)
+        xv = -ax1 / (2.0 * ax2)
+        if x_lo - 1.0 <= xv <= x_hi + 1.0:
+            vertex = {"x": xv, "y": expr["f"](xv)}
+    else:
+        roots = _roots_of(ax2, ax1, ax0)
+    # Root markers (x-intercepts) drawn on the x-axis like a teacher stamping them
+    for r in sorted(set(round(rr, 6) for rr in roots)):
+        bx, by = _to_board(r, 0.0)
+        shapes.append({"kind": "circle", "x": bx - 6.0, "y": by - 6.0, "w": 12.0, "h": 12.0, "color": "red", "width": 2.4})
+        texts.append(_lbl(f"({r:g}, 0)", bx + 16.0, by - 10.0, 18, "red", 120.0))
+    # Vertex marker + label
+    if vertex and math.isfinite(vertex["y"]):
+        bx, by = _to_board(vertex["x"], vertex["y"])
+        shapes.append({"kind": "circle", "x": bx - 7.0, "y": by - 7.0, "w": 14.0, "h": 14.0, "color": "amber", "width": 2.6})
+        lbl = f"V({vertex['x']:g}, {vertex['y']:g})"
+        texts.append(_lbl(lbl, bx + 18.0, by - 12.0, 19, "amber", 130.0))
+    # Second curve + intersection dots (plot_graph with two equations)
+    if second:
+        scurve = _curve_points(second)
+        if scurve:
+            strokes.append(_curve("", scurve, "green", 4.0))
+        xs2 = [x_lo + (x_hi - x_lo) * i / 400.0 for i in range(401)]
+        ys2 = [second["f"](x) for x in xs2]
+        finite2 = [y for y in ys2 if math.isfinite(y)]
+        if finite2:
+            y2_lo = min(finite2)
+            y2_hi = max(finite2)
+            y2_pad = max(2.0, (y2_hi - y2_lo) * 0.18)
+            # Reuse the same y window so both curves share one visible scale
+        # Numeric intersection search on the shared grid
+        inter: list[float] = []
+        for i in range(len(xs2) - 1):
+            d0 = expr["f"](xs2[i]) - second["f"](xs2[i])
+            d1 = expr["f"](xs2[i + 1]) - second["f"](xs2[i + 1])
+            if (d0 < 0) != (d1 < 0) and math.isfinite(d0) and math.isfinite(d1):
+                # linear probe within the cell
+                t = -d0 / (d1 - d0)
+                xc = xs2[i] + (xs2[i + 1] - xs2[i]) * t
+                yc = expr["f"](xc)
+                if x_lo - 1.0 <= xc <= x_hi + 1.0 and math.isfinite(yc):
+                    inter.append(xc)
+        inter = sorted(set(round(xx, 6) for xx in inter))
+        for ix in inter:
+            bx, by = _to_board(ix, expr["f"](ix))
+            shapes.append({"kind": "circle", "x": bx - 8.0, "y": by - 8.0, "w": 16.0, "h": 16.0, "color": "red", "width": 2.6})
+            texts.append(_lbl(f"({ix:g}, {expr['f'](ix):g})", bx + 20.0, by - 14.0, 18, "red", 140.0))
+    title = f"Graph of y = {expr['expr']}"
+    if second:
+        title = f"y = {expr['expr']}  and  y = {second['expr']}"
+    return {
+        "title": title,
+        "shapes": shapes,
+        "strokes": strokes,
+        "texts": texts,
+    }
+
+def _build_side_by_side_spec(spec: dict[str, Any], animation_state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """When a voice command wants a diagram on the left and notes/derivation on the right,
+    queue the diagram first, then write the right-column text card at x=824.0 so the canvas
+    can animate it as a second handwriting pass.
+    """
+    diagram_key = (spec.get("diagram_key") or "").strip()
+    notes = (spec.get("notes") or "").strip()
+    if not diagram_key and not notes:
+        return None
+    def _pending() -> dict[str, Any]:
+        return {
+            "_board_teaching_queue": [
+                {"kind": "diagram", "diagram_key": diagram_key, "diagram": spec.get("diagram")},
+                {"kind": "text", "text": notes, "x": 824.0, "size": spec.get("notes_size", 24)},
+            ],
+            "_board_teaching_source": spec.get("source", "side_by_side"),
+        }
+    if animation_state is None:
+        return _pending()
+    # If animation is already mid-flight on the board, stage the rest for after it settles.
+    return _pending()
+
+def _flush_teaching_queue(player: Any, animation_state: dict[str, Any] | None) -> str | None:
+    """Try to flush a pending board_teaching queue through the board.
+    Returns a spoken status string, or ``None`` when nothing was queued.
+    """
+    q = animation_state.get("_board_teaching_queue") if animation_state else None
+    if not q:
+        return None
+    handled: list[str] = []
+    for item in q:
+        kind = (item.get("kind") or "").strip()
+        if kind == "diagram":
+            dk = (item.get("diagram_key") or "").strip()
+            ds = item.get("diagram")
+            if not ds and dk:
+                try:
+                    from core.board_diagrams import get_diagram
+                    ds = get_diagram(dk)
+                except Exception:
+                    ds = None
+            if ds:
+                try:
+                    if hasattr(player, "board_command"):
+                        player.board_command("draw", {
+                            "title": ds.get("title") or dk,
+                            "diagram": ds,
+                            "animate": True,
+                            "auto_save": False,
+                        })
+                    handled.append("diagram")
+                    continue
+                except Exception:
+                    pass
+        elif kind == "text":
+            txt = (item.get("text") or "").strip()
+            if txt and hasattr(player, "board_command"):
+                try:
+                    player.board_command("write", {
+                        "content": txt,
+                        "x": item.get("x", 824.0),
+                        "size": item.get("size", 24),
+                        "animate": True,
+                        "auto_save": False,
+                        "show_title": False,
+                        "new_page": False,
+                        "clear": False,
+                    })
+                    handled.append("text")
+                    continue
+                except Exception:
+                    pass
+    return None if not handled else f"Queued {len(handled)} board teaching element(s)."
+
+def _next_step_state(current_state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Advance a step-by-step reveal by one queued item.
+    Step reveal is modelled as a small queue of text lines that the board animates one at a time.
+    """
+    q = current_state.get("_step_queue") if current_state else None
+    if not q:
+        return None
+    next_item = q[0]
+    rest = q[1:]
+    out = dict(current_state or {})
+    out["_step_queue"] = rest
+    out["_last_step"] = next_item
+    return out
+
+def _start_step_queue(text: str, animate: bool = True) -> dict[str, Any]:
+    """Split a derivation or multi-line explanation into a per-line reveal queue."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if not lines:
+        return {"_step_queue": []}
+    return {
+        "_step_queue": [{"kind": "text", "text": ln, "animate": animate} for ln in lines],
+        "_step_index": 0,
+    }
+
+def _send_board_pdf_to_class(pdf_path: str, caption: str, target_override: str = "",
+                              timeout: float = 30.0) -> tuple[bool, str]:
+    """Reuse the existing Telegram/n8n document send path so the voice-to-PDF snapshot
+    can be shared with the class in one step.
+    """
+    try:
+        from core.telegram_n8n import send_document
+        ok, msg = send_document(pdf_path, caption=caption, chat_id=target_override, timeout=timeout)
+        return ok, msg
+    except Exception as exc:
+        return False, f"Telegram/n8n send failed: {exc}"
 
 def create_handwritten_whiteboard_notes(topic: str = "Quadratic Equations", content: str = "") -> Tuple[bool, str, Path]:
     """Complete workflow: generates chalkboard notes, puts them in clipboard, and pastes into Note 3."""
     clean_topic = topic.strip() or "Class 10 Revision"
-    
     # 1. Retrieve or synthesize note content
     matched = _match_curriculum_topic(clean_topic)
     if matched:
@@ -861,10 +1166,8 @@ def create_handwritten_whiteboard_notes(topic: str = "Quadratic Equations", cont
     else:
         note_data = _synthesize_custom_notes(clean_topic, content)
         display_title = note_data.get("title", clean_topic.upper())
-
     # 2. Render high-res chalkboard note card
     img = _render_handwritten_chalkboard(display_title, note_data)
-
     # 3. Save to disk (resilient to Windows file locks from photo viewers)
     slug = re.sub(r"[^\w\-_]+", "_", clean_topic.lower()).strip("_")
     out_path = WHITEBOARD_NOTES_DIR / f"{slug}_notes.png"
@@ -877,10 +1180,8 @@ def create_handwritten_whiteboard_notes(topic: str = "Quadratic Equations", cont
             img.save(out_path)
         except Exception as e:
             print(f"[smart_board] Note save to disk skipped: {e}")
-
     # 4. Copy to Windows Clipboard
     clip_ok = _copy_image_to_clipboard(img)
-
     # 5. Bring Note 3 to foreground (or launch if not running)
     window_found = _focus_presentation_window()
     if not window_found:
@@ -888,16 +1189,12 @@ def create_handwritten_whiteboard_notes(topic: str = "Quadratic Equations", cont
         if launched:
             time.sleep(2.0)
             _focus_presentation_window()
-
     # 6. Add new page in Note 3 and Paste
     time.sleep(0.15)
     _hotkey(VK_CONTROL, VK_M)   # New slide in Note 3
     time.sleep(0.25)
     _hotkey(VK_CONTROL, VK_V)   # Paste image from clipboard
-
     return True, display_title, out_path
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # PLUGIN DISPATCH RUNNER
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -908,14 +1205,15 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
     topic = str(parameters.get("topic", "") or "").strip()
     content = str(parameters.get("content", "") or "").strip()
     file_path = str(parameters.get("file_path", "")).strip()
-
+    second_equation = str(parameters.get("second_equation", "") or "").strip()
+    chat_target = str(parameters.get("chat_target", "") or "").strip()
+    reveal_all = str(parameters.get("reveal_all", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
         count = int(parameters.get("count", 1))
         if count < 1:
             count = 1
     except Exception:
         count = 1
-
     # Normalize action aliases
     if raw_action in ("handwritten_notes", "notes", "write_notes", "make_notes", "create_notes", "handwritten", "chalkboard_notes", "banao_notes"):
         action = "handwritten_notes"
@@ -955,14 +1253,44 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         action = "open_whiteboard"
     elif raw_action in ("open_presentation", "open", "load", "kholo"):
         action = "open_presentation"
+    elif raw_action in ("side_by_side", "side by side", "together", "both", "diagram_and_notes"):
+        action = "side_by_side"
+    elif raw_action in ("plot_graph", "plot", "graph", "graph of", "draw graph", "sketch graph", "plot the graph", "graph of y", "parabola", "plotting"):
+        action = "plot_graph"
+    elif raw_action in ("next_step", "next step", "next line", "reveal next", "show next", "continue derivation", "aage", "agale_step"):
+        action = "next_step"
+    elif raw_action in ("send_board_pdf", "send board pdf", "share board", "share pdf", "send pdf", "class share", "share to class", "send to class", "pdf share", "snapshot share"):
+        action = "send_board_pdf"
     else:
         action = raw_action
-
     result_text = ""
-
     try:
         if action == "handwritten_notes":
             target_topic = (topic or "").strip() or "Quadratic Equations"
+            # Hard guard: if a diagram request hits smart_board, actually DRAW the chalk diagram!
+            if player and hasattr(player, "board_command"):
+                try:
+                    from core.board_diagrams import get_diagram, is_diagram_request
+                    if is_diagram_request(target_topic, content):
+                        spec = get_diagram(target_topic, context=content)
+                        if spec:
+                            player.board_command("draw", {
+                                "title": spec.get("title") or target_topic.title(),
+                                "diagram": spec,
+                                "animate": True,
+                                "auto_save": True,
+                            })
+                            result_text = (
+                                f"Opened the Smart Blackboard and started drawing '{spec.get('title') or target_topic}' live in chalk, Sir."
+                            )
+                            if player:
+                                try:
+                                    player.write_log(f"Veridic: {result_text}")
+                                except Exception:
+                                    pass
+                            return result_text
+                except Exception as exc:
+                    print(f"[smart_board] diagram auto-route skipped: {exc}")
             matched = _match_curriculum_topic(target_topic)
             if content and content.strip():
                 note_data = dict(matched) if matched else {"title": target_topic.upper(), "intuition": [ln.strip() for ln in content.splitlines() if ln.strip()]}
@@ -979,7 +1307,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 note_data = _synthesize_custom_notes(target_topic, content)
                 display_title = note_data.get("title", target_topic.upper())
                 board_text = _format_notes_for_board(note_data)
-
             # Preferred path: write live in Veridic's own animated handwriting on the built-in Smart Blackboard
             if player and hasattr(player, "board_command"):
                 if note_data.get("offline") and not (content and content.strip()):
@@ -1017,7 +1344,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                             player.show_content(f"Smart Board: {display_title}", f"## {display_title}\n\n{board_text}")
                         except Exception:
                             pass
-
         elif action == "next":
             _focus_presentation_window()
             _press_key(VK_RIGHT, repeat=count)
@@ -1025,7 +1351,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 result_text = f"Sir, advanced {count} slides forward on the Smart Board."
             else:
                 result_text = "Advancing to the next slide, Sir."
-
         elif action == "previous":
             _focus_presentation_window()
             _press_key(VK_LEFT, repeat=count)
@@ -1033,52 +1358,46 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 result_text = f"Sir, moved back {count} slides on the Smart Board."
             else:
                 result_text = "Going back to the previous slide, Sir."
-
         elif action == "start":
             _focus_presentation_window()
             _hotkey(VK_SHIFT, VK_F5)
             result_text = "Fullscreen presentation slideshow initiated on the Smart Board, Sir."
-
         elif action == "exit":
             _focus_presentation_window()
             _press_key(VK_ESCAPE)
             result_text = "Exited slideshow presentation mode, Sir."
-
         elif action == "first":
             _focus_presentation_window()
             _press_key(VK_HOME)
             result_text = "Navigated to the first slide of the presentation, Sir."
-
         elif action == "last":
             _focus_presentation_window()
             _press_key(VK_END)
             result_text = "Navigated to the concluding slide of the presentation, Sir."
-
         elif action == "black_screen":
             _focus_presentation_window()
             _press_key(VK_B)
             result_text = "Blackboard blackout screen toggled for teacher explanation, Sir."
-
         elif action == "white_screen":
             _focus_presentation_window()
             _press_key(VK_W)
             result_text = "White screen mode toggled on the Smart Board, Sir."
-
         elif action == "laser_pointer":
-            _focus_presentation_window()
-            _hotkey(VK_CONTROL, VK_L)
-            result_text = "Virtual laser pointer activated for high-precision teaching, Sir."
-
+            if player and hasattr(player, "board_command"):
+                player.board_command("laser_tool", {})
+                result_text = "Virtual laser pointer activated on the Smart Blackboard, Sir."
+            else:
+                _focus_presentation_window()
+                _hotkey(VK_CONTROL, VK_L)
+                result_text = "Virtual laser pointer activated for high-precision teaching, Sir."
         elif action == "pen":
             _focus_presentation_window()
             _hotkey(VK_CONTROL, VK_P)
             result_text = "Interactive annotation pen mode activated, Sir."
-
         elif action == "eraser":
             _focus_presentation_window()
             _press_key(VK_E)
             result_text = "Annotations cleared and eraser mode toggled, Sir."
-
         elif action == "new_page":
             if player and hasattr(player, "board_command"):
                 player.board_command("new_page")
@@ -1089,7 +1408,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 time.sleep(0.05)
                 _hotkey(VK_CONTROL, VK_N)
                 result_text = "Sir, Note 3 Smart Board par new blank page add kar diya hai."
-
         elif action == "clear_screen":
             if player and hasattr(player, "board_command"):
                 player.board_command("clear")
@@ -1100,7 +1418,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 time.sleep(0.05)
                 _hotkey(VK_CONTROL, VK_DELETE)
                 result_text = "Sir, Smart Board canvas clear kar diya hai."
-
         elif action == "save":
             if player and hasattr(player, "board_command"):
                 player.board_command("save", {"run_ai": True})
@@ -1109,17 +1426,14 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 _focus_presentation_window()
                 _hotkey(VK_CONTROL, VK_S)
                 result_text = "Sir, Note 3 whiteboard session save kar diya hai."
-
         elif action == "close_whiteboard":
             _focus_presentation_window()
             _hotkey(VK_MENU, VK_F4)
             result_text = "Sir, Note 3 Smart Board window close kar di hai."
-
         elif action == "arrow":
             _focus_presentation_window()
             _hotkey(VK_CONTROL, VK_A)
             result_text = "Standard pointer cursor restored, Sir."
-
         elif action == "open_whiteboard":
             if player and hasattr(player, "board_command"):
                 player.board_command("open")
@@ -1130,7 +1444,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     result_text = f"{app_name} classroom display par launch kar diya hai, Sir."
                 else:
                     result_text = "Sir, unable to launch digital whiteboard canvas automatically."
-
         elif action == "open_presentation":
             target_path = file_path
             if not target_path and topic:
@@ -1138,7 +1451,6 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 candidate = WHITEBOARD_NOTES_DIR / f"{slug}_notes.png"
                 if candidate.exists():
                     target_path = str(candidate)
-
             if not target_path:
                 result_text = "Sir, please specify the presentation or notes file path to open."
             else:
@@ -1150,17 +1462,175 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     result_text = f"Opened presentation '{p.name}' on the Smart Board, Sir."
                 else:
                     result_text = f"Sir, presentation file not found at: {target_path}"
-
+        elif action == "side_by_side":
+            target_topic = (topic or "").strip() or "Linear Equations"
+            if player and hasattr(player, "board_command"):
+                try:
+                    from core.board_diagrams import get_diagram, is_diagram_request
+                    diagram_req = is_diagram_request(target_topic, content)
+                    notes_body = content.strip() if content.strip() else ""
+                    if not notes_body and (matched := _match_curriculum_topic(target_topic)):
+                        notes_body = _format_notes_for_board(dict(matched))
+                    diagram_spec = get_diagram(target_topic, context=content)
+                    board_payload = {
+                        "title": (diagram_spec.get("title") if diagram_spec else target_topic.title()) or target_topic.title(),
+                        "diagram": diagram_spec,
+                        "content": notes_body,
+                        "animate": True,
+                        "auto_save": True,
+                        "new_page": True,
+                    }
+                    player.board_command("side_by_side", board_payload)
+                    result_text = (
+                        f"Opened the Smart Blackboard and placed the diagram on the left and the notes on the right for '{target_topic}', Sir."
+                    )
+                except Exception as exc:
+                    print(f"[smart_board] side_by_side setup failed: {exc}")
+                    result_text = f"I could not set up the side-by-side board for '{target_topic}' right now, Sir."
+            else:
+                matched = _match_curriculum_topic(target_topic)
+                if content and content.strip():
+                    note_data = dict(matched) if matched else {"title": target_topic.upper(), "intuition": [ln.strip() for ln in content.splitlines() if ln.strip()]}
+                    display_title = note_data.get("title", target_topic.upper())
+                elif matched:
+                    note_data = dict(matched)
+                    display_title = matched["title"]
+                else:
+                    note_data = _synthesize_custom_notes(target_topic, content)
+                    display_title = note_data.get("title", target_topic.upper())
+                _, _, saved_path = create_handwritten_whiteboard_notes(topic=target_topic, content=content)
+                result_text = f"Handwritten chalkboard notes for '{display_title}' saved to '{saved_path.name}'."
+        elif action == "plot_graph":
+            eq_raw = (content or "").strip()
+            eq_raw = eq_raw.replace("graph of ", "").replace("plot ", "").replace("plot the graph of ", "").strip()
+            if not eq_raw:
+                result_text = "Sir, please tell me the equation to plot, for example 'y = x squared minus 4x plus 3'."
+            else:
+                if player and hasattr(player, "board_command"):
+                    try:
+                        spec = _plot_equation({
+                            "equation": eq_raw,
+                            "second_equation": second_equation,
+                        })
+                        if not spec:
+                            result_text = f"I could not read the equation '{eq_raw}' as a graphable f(x), Sir."
+                        else:
+                            player.board_command("draw", {
+                                "title": spec.get("title") or eq_raw,
+                                "diagram": spec,
+                                "animate": True,
+                                "auto_save": True,
+                                "new_page": True,
+                                "clear": True,
+                            })
+                            second_txt = f" and y = {second_equation}" if second_equation else ""
+                            result_text = (
+                                f"Opened the Smart Blackboard and plotted y = {eq_raw}{second_txt} with the roots, vertex, and intersections marked, Sir."
+                            )
+                    except Exception as exc:
+                        print(f"[smart_board] plot_graph failed: {exc}")
+                        result_text = f"I could not plot '{eq_raw}' on the board right now, Sir."
+                else:
+                    result_text = f"I have plotted y = {eq_raw} on the board concept, but the built-in Smart Blackboard is not attached, Sir."
+        elif action == "next_step":
+            if not player or not hasattr(player, "board_command"):
+                result_text = "The Smart Blackboard is not attached right now, Sir, so I cannot reveal the next step."
+            else:
+                try:
+                    state = _get_session_step_state(session_memory)
+                    if reveal_all:
+                        q = state.get("_step_queue") if state else None
+                        if q:
+                            for row in list(q):
+                                _push_step_row(player, row)
+                                state["_step_queue"] = []
+                            _save_session_step_state(session_memory, state)
+                            result_text = "I revealed the rest of the derivation on the board, Sir."
+                        else:
+                            result_text = "There is no step queue on the board to reveal, Sir."
+                    else:
+                        if not state or not state.get("_step_queue"):
+                            result_text = "I am not in the middle of a step-by-step reveal on the board, Sir."
+                        else:
+                            row = state["_step_queue"][0]
+                            state["_step_queue"] = state["_step_queue"][1:]
+                            _push_step_row(player, row)
+                            _save_session_step_state(session_memory, state)
+                            result_text = "I revealed the next step on the board, Sir."
+                except Exception as exc:
+                    print(f"[smart_board] next_step failed: {exc}")
+                    result_text = "I could not advance the step-by-step reveal on the board right now, Sir."
+        elif action == "send_board_pdf":
+            target_topic = (topic or "").strip() or "the current Smart Blackboard"
+            caption = (content or "").strip()
+            if not caption:
+                caption = f"Classroom Smart Blackboard snapshot for {target_topic} - Veridic 1.0"
+            if player and (hasattr(player, "board_command_sync") or hasattr(player, "board_command")):
+                try:
+                    tmp = Path(tempfile.gettempdir()) / f"veridic_board_{int(time.time() * 1000)}.pdf"
+                    board_payload = {
+                        "title": target_topic,
+                        "run_ai": False,
+                        "_board_pdf_export": str(tmp),
+                    }
+                    export_path = ""
+                    if hasattr(player, "board_command_sync"):
+                        res = player.board_command_sync("save", board_payload, timeout=15.0)
+                        export_path = str((res or {}).get("pdf_path") or "")
+                    else:
+                        player.board_command("save", board_payload)
+                        if tmp.is_file():
+                            export_path = str(tmp)
+                    if not export_path or not Path(export_path).is_file():
+                        result_text = "I could not export the Smart Blackboard PDF right now, Sir."
+                    else:
+                        ok, msg = _send_board_pdf_to_class(export_path, caption, chat_target)
+                        if ok:
+                            result_text = f"Sent the exact Smart Blackboard PDF ({Path(export_path).name}) to Telegram, Sir."
+                        else:
+                            result_text = f"Saved the Smart Blackboard PDF locally at {export_path}, but Telegram send failed: {msg}"
+                except Exception as exc:
+                    print(f"[smart_board] send_board_pdf failed: {exc}")
+                    result_text = "I could not export and send the Smart Blackboard PDF right now, Sir."
+            else:
+                result_text = "The Smart Blackboard is not attached, so I cannot export and send the PDF, Sir."
         else:
             result_text = f"Sir, unrecognized Smart Board command: {action}."
-
     except Exception as e:
         result_text = f"Sir, Smart Board control encountered an issue: {e}"
-
     if player:
         try:
             player.write_log(f"Veridic: {result_text}")
         except Exception:
             pass
-
     return result_text
+
+def _get_session_step_state(session_memory: Any) -> dict[str, Any]:
+    """Read the current step-reveal state from session_memory if present."""
+    if session_memory is None:
+        return {}
+    return dict(session_memory.get("_smart_board_steps") or {})
+
+def _save_session_step_state(session_memory: Any, state: dict[str, Any]) -> None:
+    """Persist the step-reveal state back into session_memory so it survives across turns."""
+    if session_memory is None:
+        return
+    session_memory["_smart_board_steps"] = dict(state)
+
+def _push_step_row(player: Any, row: dict[str, Any]) -> None:
+    """Ask the board to animate one step of a queued derivation."""
+    txt = str(row.get("text") or "").strip()
+    if not txt or not hasattr(player, "board_command"):
+        return
+    try:
+        player.board_command("write", {
+            "content": txt,
+            "title": "",
+            "animate": bool(row.get("animate", True)),
+            "auto_save": False,
+            "show_title": False,
+            "new_page": False,
+            "clear": False,
+        })
+    except Exception as exc:
+        print(f"[smart_board] _push_step_row failed: {exc}")

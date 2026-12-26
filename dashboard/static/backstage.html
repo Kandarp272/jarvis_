@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Veridic 1.0 — Backstage Glass</title>
+<link rel="stylesheet" href="/veridic-sans.css">
+<style>
+  :root {
+    --bg: #101012; --card: #1c1c1f; --elev: #242427; --border: #303034;
+    --text: #f5f5f7; --med: #a1a1aa; --pri: #b7c9e8; --green: #63c99a;
+    --amb: #e6b96d; --red: #f17d83;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 14px 14px 48px; background: var(--bg); color: var(--text);
+    font-family: "Veridic Sans", "Veridic Sans Devanagari", "Veridic Sans Gujarati", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    font-size: 14px; line-height: 1.4;
+  }
+  .top {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; }
+  .pill {
+    font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+    background: var(--elev); color: var(--pri); border: 1px solid var(--border);
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .pill.live { background: var(--green); color: #101012; border-color: var(--green); }
+  .pill.paused, .pill.writing { background: var(--amb); color: #101012; border-color: var(--amb); }
+  .pill.detour { background: var(--pri); color: #101012; border-color: var(--pri); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 13px; margin-bottom: 11px;
+  }
+  .card h3 {
+    margin: 0 0 9px; font-size: 12px; font-weight: 600; color: var(--med);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  button {
+    appearance: none; border: 1px solid var(--border); background: var(--elev);
+    color: var(--text); border-radius: 12px; padding: 10px 13px; font-size: 13px;
+    font-weight: 600; cursor: pointer; flex: 1 1 auto; min-width: 72px;
+  }
+  button:active { transform: scale(0.98); }
+  button.primary { background: var(--pri); color: #101012; border-color: var(--pri); }
+  button.ok { background: var(--green); color: #101012; border-color: var(--green); }
+  button.warn { background: var(--amb); color: #101012; border-color: var(--amb); }
+  button.danger { color: var(--red); border-color: rgba(241,125,131,.4); }
+  button.chip {
+    flex: 0 1 auto; padding: 7px 11px; font-size: 12px; border-radius: 999px;
+    font-weight: 500;
+  }
+  input, select {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    font-size: 14px; outline: none;
+  }
+  input:focus { border-color: var(--pri); }
+  .meta { color: var(--med); font-size: 13px; }
+  .hold-item {
+    background: var(--elev); border: 1px solid rgba(230,185,109,.45);
+    border-radius: 12px; padding: 10px; margin-top: 8px;
+  }
+  .hold-text { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
+  .hold-reason { font-size: 12px; color: var(--amb); margin-bottom: 8px; }
+  .toast {
+    position: fixed; bottom: 14px; left: 14px; right: 14px;
+    background: var(--elev); border: 1px solid var(--pri); color: var(--text);
+    border-radius: 12px; padding: 10px 12px; font-size: 13px;
+    display: none; text-align: center;
+  }
+  a.back { color: var(--med); text-decoration: none; font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <span>Backstage Glass</span>
+      <span id="statePill" class="pill">IDLE</span>
+    </div>
+    <div style="display:flex;gap:12px;align-items:center;">
+      <a class="back" href="/school">School Hub</a>
+      <a class="back" href="/app">Full remote</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>
+      <span>Live Lesson</span>
+      <span id="pageBadge" class="meta"></span>
+    </h3>
+    <div id="lessonTitle" style="font-size:15px;font-weight:600;margin-bottom:4px;">No active lesson</div>
+    <div id="sectionTitle" class="meta" style="margin-bottom:10px;">Tap Start Lesson or Introduce to begin.</div>
+    <div class="row">
+      <button onclick="act({action:'introduce'})">Intro Class</button>
+      <button onclick="act({action:'prev_section'})">Prev</button>
+      <button id="pauseBtn" class="warn" onclick="togglePause()">Pause</button>
+      <button class="primary" onclick="act({action:'next_section'})">Next Page</button>
+    </div>
+    <div class="row" id="normalDetourRow">
+      <button onclick="openDetour()">Detour Doubt</button>
+      <button class="ok" onclick="act({action:'finish_and_send_pdf'})">Send PDF</button>
+      <button class="danger" onclick="act({action:'stop'})">End</button>
+    </div>
+    <div class="row" id="inDetourRow" style="display:none;">
+      <button class="ok" onclick="act({action:'promote_detour'})">Keep in PDF</button>
+      <button class="danger" onclick="act({action:'dismiss_detour'})">Dismiss Detour</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3><span>Start a Lesson</span></h3>
+    <div class="row">
+      <input id="topicIn" placeholder="Topic (e.g. Quadratic Equations)">
+    </div>
+    <div class="row">
+      <select id="gradeIn" style="flex:1;">
+        <option>Grade 10</option><option>Grade 9</option><option>Grade 8</option>
+        <option>Grade 7</option><option>Grade 11</option><option>Grade 12</option>
+      </select>
+      <button class="primary" style="flex:1;" onclick="startLesson()">Start</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3><span>Laser Pointer Cues</span></h3>
+    <div id="cueWrap" class="row"><span class="meta">Start a lesson page to tap live laser targets.</span></div>
+  </div>
+
+  <div class="card">
+    <h3>
+      <span>Held-Back Queue (Private)</span>
+      <button id="ambientBtn" class="chip" onclick="toggleAmbient()">Ambient: OFF</button>
+    </h3>
+    <div class="meta" style="margin-bottom:4px;">Deliberate mistakes & uncertain equations stay hidden here — never spoiled on the wall.</div>
+    <div id="pendingWrap"><div class="meta" style="margin-top:8px;">Queue is clear.</div></div>
+  </div>
+
+  <div class="card">
+    <h3><span>Interactive Lab & Active Recall</span></h3>
+    <div class="row">
+      <button onclick="act({action:'open_lab',topic:'parabola'})">Parabola (a,b,c)</button>
+      <button onclick="act({action:'open_lab',topic:'concave_mirror'})">Mirror (u,f)</button>
+      <button class="danger" onclick="act({action:'close_lab'})">Close Lab</button>
+    </div>
+    <div class="row">
+      <button class="warn" onclick="act({action:'spot_the_bug'})">Spot the Bug</button>
+      <button class="ok" onclick="act({action:'send_exit_quiz'})">Send Exit Quiz</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3><span>Last Exit Quiz (Day-2 Follow-Up)</span></h3>
+    <div id="quizDigestWrap" class="meta">No exit quiz sent yet.</div>
+  </div>
+
+  <div class="card">
+    <h3><span>Whisper to Veridic</span></h3>
+    <div class="row">
+      <input id="whisperIn" placeholder="e.g. Give a simpler analogy for the back row">
+    </div>
+    <div class="row">
+      <button class="primary" onclick="sendWhisper()">Send Whisper</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+const TOKEN = sessionStorage.getItem('jarvis_token') || new URLSearchParams(location.search).get('token');
+if (!TOKEN) { location.href = '/'; }
+if (new URLSearchParams(location.search).get('token')) {
+  sessionStorage.setItem('jarvis_token', TOKEN);
+}
+const HEADERS = { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+let _state = { lesson: {}, ambient: {} };
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 2800);
+}
+
+async function fetchState() {
+  try {
+    const r = await fetch('/api/backstage/state', { headers: HEADERS });
+    if (r.status === 401) { location.href = '/'; return; }
+    if (!r.ok) return;
+    render(await r.json());
+  } catch (e) {}
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function render(data) {
+  _state = data || {};
+  const l = _state.lesson || {};
+  const a = _state.ambient || {};
+  const st = String(l.state || 'idle').toLowerCase();
+  const pill = document.getElementById('statePill');
+  pill.textContent = st.toUpperCase();
+  pill.className = 'pill ' + (st === 'explaining' ? 'live' : (st === 'paused' || st === 'writing' ? st : (st === 'detour' ? 'detour' : '')));
+  document.getElementById('lessonTitle').textContent = l.topic || 'No active lesson';
+  document.getElementById('sectionTitle').textContent = l.section_title || (st === 'detour' ? (l.detour_question || 'Student doubt') : 'Tap Start Lesson or Intro Class.');
+  document.getElementById('pageBadge').textContent = l.total_sections ? `Page ${l.section_num} / ${l.total_sections}` : '';
+  document.getElementById('pauseBtn').textContent = st === 'paused' ? 'Resume' : 'Pause';
+  document.getElementById('normalDetourRow').style.display = st === 'detour' ? 'none' : 'flex';
+  document.getElementById('inDetourRow').style.display = st === 'detour' ? 'flex' : 'none';
+
+  const ab = document.getElementById('ambientBtn');
+  ab.textContent = 'Ambient: ' + (a.enabled ? 'ON' : 'OFF');
+  ab.style.borderColor = a.enabled ? 'var(--green)' : 'var(--border)';
+  ab.style.color = a.enabled ? 'var(--green)' : 'var(--text)';
+
+  const cw = document.getElementById('cueWrap');
+  const cues = _state.cues || [];
+  if (!cues.length) {
+    cw.innerHTML = '<span class="meta">Start a lesson page to tap live laser targets.</span>';
+  } else {
+    cw.innerHTML = cues.map(c =>
+      `<button class="chip" onclick='act(${JSON.stringify({action:"point",target:c.target,mode:c.mode||"point",label:c.label||""})})'>${esc(c.label || c.target)}</button>`
+    ).join('');
+  }
+
+  const pw = document.getElementById('pendingWrap');
+  const pending = a.pending || [];
+  if (!pending.length) {
+    pw.innerHTML = '<div class="meta" style="margin-top:8px;">Queue is clear.</div>';
+  } else {
+    pw.innerHTML = pending.map(it =>
+      `<div class="hold-item">
+        <div class="hold-text">${esc(it.text)}</div>
+        <div class="hold-reason">${esc(it.reason)}</div>
+        <div class="row">
+          <button class="ok" onclick="act({action:'approve_pending',pending_id:'${esc(it.id)}'})">Write to Board</button>
+          <button class="danger" onclick="act({action:'dismiss_pending',pending_id:'${esc(it.id)}'})">Dismiss</button>
+        </div>
+      </div>`
+    ).join('');
+  }
+
+  const qd = _state.quiz_digest || {};
+  const qw = document.getElementById('quizDigestWrap');
+  if (qw) {
+    const latest = qd.latest;
+    if (!latest) {
+      qw.innerHTML = 'No exit quiz sent yet.';
+    } else {
+      const chips = (qd.recent_concepts || []).slice(0, 5).map(c => `<span class="pill" style="margin-right:4px;">${esc(c)}</span>`).join('');
+      qw.innerHTML = `<div style="color:var(--text);font-weight:600;margin-bottom:3px;">${esc(latest.topic)} — ${esc(latest.sent_count)}/${esc(latest.total)} polls sent</div>`
+        + `<div style="font-size:12px;margin-bottom:6px;">${esc(latest.timestamp || '')}</div>`
+        + (chips ? `<div class="row">${chips}</div>` : '');
+    }
+  }
+}
+
+async function act(payload) {
+  try {
+    const r = await fetch('/api/backstage/action', {
+      method: 'POST', headers: HEADERS, body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (!r.ok) { toast(j.error || 'Action failed'); return; }
+    if (j.message) toast(j.message.slice(0, 90));
+    if (j.state) render(j.state);
+    else fetchState();
+  } catch (e) { toast('Network error'); }
+}
+
+function togglePause() {
+  const st = ((_state.lesson || {}).state || '');
+  act({ action: st === 'paused' ? 'resume' : 'pause' });
+}
+function toggleAmbient() {
+  const on = !!((_state.ambient || {}).enabled);
+  act({ action: on ? 'ambient_off' : 'ambient_on' });
+}
+function startLesson() {
+  const topic = document.getElementById('topicIn').value.trim();
+  const grade = document.getElementById('gradeIn').value;
+  if (!topic) { toast('Enter a topic first'); return; }
+  act({ action: 'start_lesson', topic, grade });
+}
+function openDetour() {
+  const q = prompt('Student doubt / detour question:', 'Why is a != 0?') || '';
+  if (q.trim()) act({ action: 'detour', context: q.trim() });
+}
+function sendWhisper() {
+  const el = document.getElementById('whisperIn');
+  const text = el.value.trim();
+  if (!text) return;
+  el.value = '';
+  act({ action: 'whisper', text });
+}
+
+fetchState();
+setInterval(fetchState, 2000);
+try {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
+  ws.onmessage = (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'backstage_state' && m.state) render(m.state);
+    } catch (e) {}
+  };
+} catch (e) {}
+</script>
+</body>
+</html>

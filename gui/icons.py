@@ -166,6 +166,9 @@ def paint_icon(p: QPainter, kind: str, r: QRectF, col: QColor, stroke: float = 1
     elif kind == "chevron_right":
         p.drawLine(QLineF(cx - s * 0.18, cy - s * 0.46, cx + s * 0.28, cy))
         p.drawLine(QLineF(cx + s * 0.28, cy, cx - s * 0.18, cy + s * 0.46))
+    elif kind == "chevron_left":
+        p.drawLine(QLineF(cx + s * 0.18, cy - s * 0.46, cx - s * 0.28, cy))
+        p.drawLine(QLineF(cx - s * 0.28, cy, cx + s * 0.18, cy + s * 0.46))
     elif kind == "look":
         p.drawEllipse(QPointF(cx, cy), s * 0.74, s * 0.74)
         half = QPainterPath()

@@ -16,20 +16,83 @@ palette at paint time, so it re-themes for free.
 """
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
 from PyQt6.QtCore import QPointF, QRectF
-from PyQt6.QtGui import QColor, QFont, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPolygonF
+from PyQt6.QtWidgets import QApplication
 
 from gui.theme import C
 
-DISPLAY_FAMILIES = ["Inter", "Segoe UI Variable", "Segoe UI", "SF Pro Display",
-                    "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
+PRIMARY_FONT = "Veridic Sans"
+DEVA_FONT = "Veridic Sans Devanagari"
+GUJ_FONT = "Veridic Sans Gujarati"
+DISPLAY_FAMILIES = [PRIMARY_FONT, DEVA_FONT, GUJ_FONT, "Inter", "Segoe UI Variable",
+                    "Segoe UI", "SF Pro Display", "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
 MONO_FAMILIES = ["JetBrains Mono", "Cascadia Code", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono",
                  "Courier New"]
 SERIF_FAMILIES = ["Georgia", "Times New Roman", "DejaVu Serif"]
-DISPLAY_CSS = ("'Inter', 'Segoe UI Variable', 'Segoe UI', 'SF Pro Display', "
+DISPLAY_CSS = ("'Veridic Sans', 'Veridic Sans Devanagari', 'Veridic Sans Gujarati', "
+               "'Inter', 'Segoe UI Variable', 'Segoe UI', 'SF Pro Display', "
                "'Helvetica Neue', 'Noto Sans', 'DejaVu Sans', sans-serif")
 MONO_CSS = "'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SF Mono', 'Menlo', 'DejaVu Sans Mono', monospace"
 SERIF_CSS = "'Georgia', 'Times New Roman', 'DejaVu Serif', serif"
+
+_VERIDIC_FONT_FILES = (
+    "VeridicSans-Regular.ttf",
+    "VeridicSans-Medium.ttf",
+    "VeridicSans-Bold.ttf",
+    "VeridicSansDevanagari-Regular.ttf",
+    "VeridicSansDevanagari-Medium.ttf",
+    "VeridicSansDevanagari-Bold.ttf",
+    "VeridicSansGujarati-Regular.ttf",
+    "VeridicSansGujarati-Medium.ttf",
+    "VeridicSansGujarati-Bold.ttf",
+)
+_FONTS_LOADED = False
+_LOADED_FONT_FAMILIES: list[str] = []
+
+
+def _font_search_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        dirs.append(Path(meipass) / "assets" / "fonts")
+    if getattr(sys, "frozen", False):
+        dirs.append(Path(sys.executable).resolve().parent / "assets" / "fonts")
+    dirs.append(Path(__file__).resolve().parent.parent / "assets" / "fonts")
+    return dirs
+
+
+def ensure_app_fonts(app: QApplication | None = None) -> list[str]:
+    """Register bundled Veridic Sans TTF weights once and optionally set app default font."""
+    global _FONTS_LOADED
+    if not _FONTS_LOADED and QApplication.instance() is not None:
+        loaded: list[str] = []
+        for d in _font_search_dirs():
+            if not d.is_dir():
+                continue
+            for fname in _VERIDIC_FONT_FILES:
+                fp = d / fname
+                if fp.is_file():
+                    fid = QFontDatabase.addApplicationFont(str(fp))
+                    if fid >= 0:
+                        for fam in QFontDatabase.applicationFontFamilies(fid):
+                            if fam not in loaded:
+                                loaded.append(fam)
+            if loaded:
+                break
+        _LOADED_FONT_FAMILIES.clear()
+        _LOADED_FONT_FAMILIES.extend(loaded)
+        _FONTS_LOADED = True
+    if app is not None:
+        base = QFont()
+        base.setFamilies(DISPLAY_FAMILIES)
+        base.setPixelSize(14)
+        base.setWeight(QFont.Weight.Normal)
+        app.setFont(base)
+    return list(_LOADED_FONT_FAMILIES)
 
 
 def _apply_weight(f: QFont, weight) -> None:
@@ -47,6 +110,7 @@ def hud_font(size: float, weight=None, italic: bool = False) -> QFont:
     """The display face at a point size — the drop-in for the old
     QFont("Courier New", size, weight). One point larger, because Courier
     New's letters are wide and light and the same size reads bigger."""
+    ensure_app_fonts()
     f = QFont()
     f.setFamilies(DISPLAY_FAMILIES)
     f.setPointSizeF(float(size) + 1.0)
@@ -57,6 +121,7 @@ def hud_font(size: float, weight=None, italic: bool = False) -> QFont:
 
 def mono_font(size: float, weight=None) -> QFont:
     """A monospace at a point size, for keys, codes and columns of figures."""
+    ensure_app_fonts()
     f = QFont()
     f.setFamilies(MONO_FAMILIES)
     f.setPointSizeF(float(size))
@@ -66,6 +131,7 @@ def mono_font(size: float, weight=None) -> QFont:
 
 def serif_font(size: float, weight=None, italic: bool = False) -> QFont:
     """The serif face at a point size — caption line and notice headlines."""
+    ensure_app_fonts()
     f = QFont()
     f.setFamilies(SERIF_FAMILIES)
     f.setPointSizeF(float(size))
@@ -77,6 +143,7 @@ def serif_font(size: float, weight=None, italic: bool = False) -> QFont:
 def px_font(px: float, weight=QFont.Weight.Normal, mono: bool = False,
             spacing: float = 0.0, serif: bool = False) -> QFont:
     """A face at a pixel size, for painted widgets that lay text out by pixel."""
+    ensure_app_fonts()
     f = QFont()
     f.setFamilies(SERIF_FAMILIES if serif else (
         MONO_FAMILIES if mono else DISPLAY_FAMILIES))
@@ -212,7 +279,12 @@ def combo_css(radius: int = 12) -> str:
             f" border-radius: 14px; padding: 6px; outline: 0; }}")
 
 
-def slider_css() -> str:
+def slider_css(touch: bool = False) -> str:
+    if touch:
+        return (f"QSlider::groove:horizontal {{ background: {C.BORDER}; height: 8px; border-radius: 4px; }}"
+                f"QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 4px; }}"
+                f"QSlider::handle:horizontal {{ background: {C.TEXT}; width: 26px; height: 26px;"
+                f" margin: -9px 0; border-radius: 13px; border: 2px solid {C.PRI}; }}")
     return (f"QSlider::groove:horizontal {{ background: {C.BORDER}; height: 4px; border-radius: 2px; }}"
             f"QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 2px; }}"
             f"QSlider::handle:horizontal {{ background: {C.TEXT}; width: 14px; height: 14px;"

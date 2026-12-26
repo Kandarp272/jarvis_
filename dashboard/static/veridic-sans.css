@@ -1,0 +1,63 @@
+@font-face {
+  font-family: "Veridic Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/VeridicSans-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Veridic Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/VeridicSans-Medium.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Veridic Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/VeridicSans-Bold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Veridic Sans Devanagari";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/VeridicSansDevanagari-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Veridic Sans Devanagari";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/VeridicSansDevanagari-Medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Veridic Sans Devanagari";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/VeridicSansDevanagari-Bold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Veridic Sans Gujarati";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/VeridicSansGujarati-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Veridic Sans Gujarati";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/VeridicSansGujarati-Medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Veridic Sans Gujarati";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/VeridicSansGujarati-Bold.ttf") format("truetype");
+}

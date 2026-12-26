@@ -399,7 +399,7 @@ class ChatLogWidget(QWidget):
             # Show clean configured assistant speaker name without weird title-casing.
             display_label = label if len(label) <= 4 else label.capitalize()
             if label.upper() in ("JARVIS", "VERIDIC", "VERIDIC 1.0"):
-                display_label = label.upper()
+                display_label = "Veridic 1.0"
             speaker = QLabel(display_label)
             speaker.setFont(px_font(12, QFont.Weight.DemiBold))
             speaker.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")

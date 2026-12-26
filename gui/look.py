@@ -269,7 +269,7 @@ class Dock(QWidget):
 
     def _paint_shortcuts(self, p: QPainter, left: float, right: float, ty: float) -> None:
         """Draw bordered keycaps like [F4] MUTE on the right of the footer."""
-        key_font = px_font(9, QFont.Weight.DemiBold, mono=True)
+        key_font = px_font(9, QFont.Weight.DemiBold)
         lbl_font = px_font(9, QFont.Weight.DemiBold, spacing=0.6)
         pad_x, gap, sep = 5.0, 4.0, 16.0
         candidates = [list(self._shortcuts)]

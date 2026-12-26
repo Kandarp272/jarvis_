@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Veridic 1.0 — School Hub</title>
+<link rel="stylesheet" href="/veridic-sans.css">
+<style>
+  :root {
+    --bg: #101012; --card: #1c1c1f; --elev: #242427; --border: #303034;
+    --text: #f5f5f7; --med: #a1a1aa; --pri: #b7c9e8; --green: #63c99a;
+    --amb: #e6b96d; --red: #f17d83;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0 auto; max-width: 960px; padding: 16px 14px 56px;
+    background: var(--bg); color: var(--text);
+    font-family: "Veridic Sans", "Veridic Sans Devanagari", "Veridic Sans Gujarati", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px; line-height: 1.45;
+  }
+  .top {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .brand { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 9px; }
+  .pill {
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    background: var(--elev); color: var(--pri); border: 1px solid var(--border);
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .pill.proxy { background: var(--amb); color: #101012; border-color: var(--amb); }
+  .pill.behind { background: rgba(241,125,131,.15); color: var(--red); border-color: rgba(241,125,131,.45); }
+  .pill.ok { background: rgba(99,201,154,.15); color: var(--green); border-color: rgba(99,201,154,.45); }
+  .links { display: flex; gap: 14px; align-items: center; }
+  a.nav { color: var(--med); text-decoration: none; font-size: 13px; }
+  a.nav:hover { color: var(--text); }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab {
+    background: var(--card); border: 1px solid var(--border); color: var(--med);
+    border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .tab.active { background: var(--pri); color: #101012; border-color: var(--pri); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 14px; margin-bottom: 12px;
+  }
+  .card h3 {
+    margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--med);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .slot {
+    background: var(--elev); border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px; margin-bottom: 10px;
+  }
+  .slot-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .slot-title { font-weight: 700; font-size: 15px; }
+  .meta { color: var(--med); font-size: 13px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  input, select, textarea {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 11px; padding: 9px 11px;
+    font-size: 13px; outline: none; font-family: inherit;
+  }
+  textarea { min-height: 110px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { border-color: var(--pri); }
+  button {
+    appearance: none; border: 1px solid var(--border); background: var(--elev);
+    color: var(--text); border-radius: 11px; padding: 9px 13px; font-size: 13px;
+    font-weight: 600; cursor: pointer;
+  }
+  button.primary { background: var(--pri); color: #101012; border-color: var(--pri); }
+  button.ok { background: var(--green); color: #101012; border-color: var(--green); }
+  button.warn { background: var(--amb); color: #101012; border-color: var(--amb); }
+  button.danger { color: var(--red); border-color: rgba(241,125,131,.4); }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); }
+  th { color: var(--med); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .toast {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    background: var(--elev); border: 1px solid var(--pri); color: var(--text);
+    border-radius: 12px; padding: 10px 16px; font-size: 13px; display: none; z-index: 20;
+  }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <span>Veridic School Hub</span>
+      <span id="dayPill" class="pill">TODAY</span>
+    </div>
+    <div class="links">
+      <a class="nav" href="/backstage">Backstage Glass</a>
+      <a class="nav" href="/app">Full remote</a>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('today', this)">Today &amp; Briefs</button>
+    <button class="tab" onclick="showTab('log', this)">Update Topic</button>
+    <button class="tab" onclick="showTab('setup', this)">Timetable &amp; CSV</button>
+    <button class="tab" onclick="showTab('library', this); loadLibrary();">Library (.pdf / .md)</button>
+    <button class="tab" onclick="showTab('proxy', this)">Proxy &amp; Teachers</button>
+  </div>
+
+  <section id="tab-today" class="panel active">
+    <div class="card">
+      <h3><span>Today's Lectures &amp; Continuation Briefs</span><span id="slotCount" class="meta"></span></h3>
+      <div id="todayWrap"><div class="meta">No lectures scheduled for today yet.</div></div>
+    </div>
+    <div class="card">
+      <h3><span>Section Pacing Drift</span></h3>
+      <div id="pacingWrap"><div class="meta">Add sections &amp; syllabus CSV to track pacing across sections.</div></div>
+    </div>
+  </section>
+
+  <section id="tab-log" class="panel">
+    <div class="card">
+      <h3><span>Record / Override Last Topic Taught</span></h3>
+      <div class="grid">
+        <input id="logSection" placeholder="Section (e.g. 10-A)">
+        <input id="logSubject" placeholder="Subject (e.g. Maths)">
+        <select id="logStatus">
+          <option value="done">Finished (advance to next)</option>
+          <option value="partial">Halfway (continue next class)</option>
+          <option value="skipped">Skipped / Changed</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <input id="logTopic" placeholder="Last topic taught (e.g. Discriminant &amp; quadratic formula)">
+      </div>
+      <div class="grid" style="margin-top:8px;">
+        <input id="logHw" placeholder="Homework summary (optional)">
+        <input id="logWeak" placeholder="Watch-out / weak concept (optional)">
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button class="primary" onclick="submitLog()">Save Progress</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3><span>Recent Lecture Logs</span></h3>
+      <div id="recentLogsWrap" class="meta">No logs yet.</div>
+    </div>
+  </section>
+
+  <section id="tab-setup" class="panel">
+    <div class="card">
+      <h3><span>Excel Timetable Folder (.xlsx / .xls)</span><span id="xlFolderTag" class="meta"></span></h3>
+      <div class="meta" style="margin-bottom:8px;">Drop any edited <code>.xlsx</code> or <code>.xls</code> file into <code>memory/timetable_imports/</code> — Veridic auto-syncs without duplicates. Copy &amp; rename the template first so sample rows stay untouched.</div>
+      <div class="row">
+        <input id="xlFile" type="file" accept=".xlsx,.xls" style="flex:2;min-width:190px;">
+        <button class="ok" onclick="uploadExcelTt()">Upload &amp; Sync</button>
+        <button class="primary" onclick="scanExcelFolder()">Scan Folder</button>
+        <a class="nav" href="/api/school/timetable/template" style="padding:9px 13px;border:1px solid var(--border);border-radius:11px;background:var(--elev);color:var(--text);font-weight:600;">Download .xlsx Template</a>
+      </div>
+      <div id="xlFilesWrap" class="meta" style="margin-top:8px;"></div>
+    </div>
+
+    <div class="card">
+      <h3><span>Add Lecture Slot</span></h3>
+      <div class="grid">
+        <input id="slSection" placeholder="Section (e.g. 10-B)">
+        <input id="slSubject" placeholder="Subject (e.g. Maths)">
+        <input id="slTeacher" placeholder="Allotted Teacher (e.g. Mr. Sharma)">
+        <input id="slRoom" placeholder="Room (e.g. 204)">
+        <input id="slStart" placeholder="Start HH:MM (e.g. 09:00)">
+        <input id="slEnd" placeholder="End HH:MM (optional, +45m)">
+        <input id="slDays" value="Mon,Wed,Fri" placeholder="Days (Mon,Wed,Fri or daily)">
+        <input id="slLead" type="number" value="5" placeholder="Alert mins before">
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button class="primary" onclick="addSlot()">Add Slot</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3><span>Bulk Import Timetable CSV</span></h3>
+      <div class="meta" style="margin-bottom:6px;">Headers: <code>days,start_time,end_time,section,subject,teacher,teacher_chat_id,room,minutes_before</code></div>
+      <textarea id="ttCsv" placeholder="days,start_time,end_time,section,subject,teacher,teacher_chat_id,room,minutes_before&#10;&quot;Mon,Wed,Fri&quot;,09:00,09:45,10-A,Maths,Mr. Sharma,,201,5"></textarea>
+      <div class="row" style="margin-top:8px;">
+        <button class="ok" onclick="importTimetable()">Import Timetable CSV</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3><span>Bulk Import Syllabus CSV</span><span id="sylCount" class="meta"></span></h3>
+      <div class="meta" style="margin-bottom:6px;">Headers: <code>grade,subject,seq,chapter,topic_title,subtopics</code></div>
+      <textarea id="sylCsv" placeholder="grade,subject,seq,chapter,topic_title&#10;Grade 10,Maths,1,Quadratic Equations,Standard Form ax^2+bx+c=0&#10;Grade 10,Maths,2,Quadratic Equations,Factorization Method&#10;Grade 10,Maths,3,Quadratic Equations,Discriminant &amp; Quadratic Formula&#10;Grade 10,Maths,4,Quadratic Equations,Nature of Roots"></textarea>
+      <div class="row" style="margin-top:8px;">
+        <button class="ok" onclick="importSyllabus()">Import Syllabus CSV</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-library" class="panel">
+    <div class="card">
+      <h3><span>Import Textbook Chapter or Syllabus (.pdf, .md, .txt)</span></h3>
+      <div class="meta" style="margin-bottom:8px;">PDFs convert once into clean Markdown under <code>memory/library/</code>. Review formulas below before saving.</div>
+      <div class="grid">
+        <input id="libBoard" value="NCERT" placeholder="Board (e.g. NCERT, GSEB)">
+        <input id="libGrade" value="Grade 10" placeholder="Grade (e.g. Grade 10)">
+        <input id="libSubject" value="Maths" placeholder="Subject (e.g. Maths)">
+        <select id="libDocType">
+          <option value="chapter">Textbook Chapter</option>
+          <option value="syllabus">Syllabus Outline</option>
+        </select>
+      </div>
+      <div class="grid" style="margin-top:8px;">
+        <input id="libChapter" placeholder="Chapter title (optional, auto-detected)">
+        <input id="libFile" type="file" accept=".pdf,.md,.markdown,.txt">
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <label class="meta" style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input id="libRefineAi" type="checkbox" style="width:auto;"> Clean math formatting with AI
+        </label>
+        <button class="primary" onclick="extractLibFile()">Extract to Markdown Draft</button>
+      </div>
+      <div id="libWarn" class="meta" style="color:var(--amb);margin-top:8px;"></div>
+      <div style="margin-top:8px;">
+        <textarea id="libMd" style="min-height:180px;font-family:monospace;" placeholder="# Chapter 4: Quadratic Equations&#10;## 4.1 Standard Form&#10;ax^2 + bx + c = 0&#10;## 4.2 Quadratic Formula&#10;x = (-b +/- sqrt(b^2 - 4ac)) / 2a"></textarea>
+      </div>
+      <div id="libTopicsPreview" class="row" style="margin-top:8px;"></div>
+      <div class="row" style="margin-top:10px;">
+        <input id="libFilename" placeholder="Filename (auto, e.g. ch04_quadratic_equations.md)" style="flex:2;min-width:180px;">
+        <button class="ok" onclick="saveLibDoc()">Save &amp; Sync Syllabus</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3><span>Search Saved Chapters</span></h3>
+      <div class="row">
+        <input id="libSearchQ" placeholder="Search e.g. Exercise 4.2, discriminant, Ohm's Law" style="flex:3;min-width:200px;">
+        <button class="primary" onclick="searchLib()">Search</button>
+        <button onclick="syncAllLib()">Sync All → Syllabus</button>
+      </div>
+      <div id="libSearchWrap" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <h3><span>Saved Library Documents</span><span id="libDocCount" class="meta"></span></h3>
+      <div id="libListWrap" class="meta">No chapters saved yet.</div>
+    </div>
+  </section>
+
+  <section id="tab-proxy" class="panel">
+    <div class="card">
+      <h3><span>Smart Substitution Finder (Free-Period Match)</span></h3>
+      <div class="grid">
+        <select id="pxSlot" onchange="suggestSubstitutes()"></select>
+        <input id="pxDate" type="date" onchange="suggestSubstitutes()">
+        <input id="pxReason" placeholder="Reason (optional, e.g. Medical leave)">
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button class="primary" onclick="suggestSubstitutes()">Find Free Teachers</button>
+        <button class="warn" onclick="autoAssignBest()">Auto-Assign #1 Match</button>
+      </div>
+      <div id="pxSuggestWrap" style="margin-top:10px;" class="meta">Pick a period to see ranked free teachers (zero double-booking).</div>
+      <div class="row" style="margin-top:12px;">
+        <input id="pxTeacher" placeholder="Or enter substitute manually" style="flex:2;">
+        <button onclick="assignProxy()">Manual Assign &amp; Send Brief</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3><span>Teacher Absent Today? (Full-Day Cover Plan)</span></h3>
+      <div class="row">
+        <select id="absTeacher" style="flex:2;"></select>
+        <button class="warn" onclick="buildAbsencePlan()">Generate Cover Plan</button>
+      </div>
+      <div id="absPlanWrap" style="margin-top:10px;" class="meta">Select an absent teacher to auto-match free substitutes for every period today.</div>
+    </div>
+
+    <div class="card">
+      <h3><span>Teachers (Private Telegram DM IDs)</span></h3>
+      <div class="grid">
+        <input id="tchName" placeholder="Teacher Name (e.g. Ms. Patel)">
+        <input id="tchChat" placeholder="Private Telegram Chat ID">
+        <input id="tchSubj" placeholder="Subjects (comma-separated)">
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button class="primary" onclick="addTeacher()">Save Teacher</button>
+      </div>
+      <div id="teachersWrap" style="margin-top:12px;"></div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+const TOKEN = sessionStorage.getItem('jarvis_token') || new URLSearchParams(location.search).get('token');
+if (!TOKEN) { location.href = '/'; }
+if (new URLSearchParams(location.search).get('token')) {
+  sessionStorage.setItem('jarvis_token', TOKEN);
+}
+const HEADERS = { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 3200);
+}
+function showTab(name, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: HEADERS, ...opts });
+  if (r.status === 401) { location.href = '/'; return null; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || 'Request failed'); return null; }
+  return j;
+}
+
+async function load() {
+  const d = await api('/api/school/snapshot');
+  if (!d) return;
+  document.getElementById('dayPill').textContent = `${d.day_name} · ${d.date}`;
+  document.getElementById('sylCount').textContent = `${d.syllabus_count || 0} topics loaded`;
+
+  const sched = d.today_schedule || [];
+  document.getElementById('slotCount').textContent = `${sched.length} period(s)`;
+  document.getElementById('todayWrap').innerHTML = sched.length ? sched.map(s => `
+    <div class="slot">
+      <div class="slot-head">
+        <div class="slot-title">${esc(s.section_name)} · ${esc(s.subject)} <span class="meta">(${esc(s.start_time)}–${esc(s.end_time)}${s.room ? ' · Rm ' + esc(s.room) : ''})</span></div>
+        ${s.is_proxy ? '<span class="pill proxy">PROXY</span>' : `<span class="pill">${esc(s.teacher_name || 'Unassigned')}</span>`}
+      </div>
+      <div class="meta">Last: <strong style="color:var(--text)">${esc(s.last_topic || 'Not logged yet')}</strong>${s.hw_summary ? ' · HW: ' + esc(s.hw_summary) : ''}</div>
+      <div class="meta">Continue with: <strong style="color:var(--green)">${esc(s.next_topic || '—')}</strong></div>
+      ${s.pacing_note ? `<div class="meta" style="color:var(--amb);margin-top:3px;">${esc(s.pacing_note)}</div>` : ''}
+      ${s.weak_point ? `<div class="meta" style="color:var(--pri);margin-top:3px;">Watch out: ${esc(s.weak_point)}</div>` : ''}
+      <div class="row" style="margin-top:9px;">
+        <button class="primary" onclick="sendBrief('${esc(s.slot_id)}')">Send Telegram Brief</button>
+        <button onclick="prefillLog('${esc(s.section_name)}','${esc(s.subject)}','${esc(s.next_topic || s.last_topic)}')">Update Topic</button>
+      </div>
+    </div>
+  `).join('') : '<div class="meta">No lectures scheduled for today yet. Add slots under <strong>Timetable &amp; CSV</strong>.</div>';
+
+  const pacing = d.pacing || [];
+  document.getElementById('pacingWrap').innerHTML = pacing.length ? pacing.map(g => `
+    <div style="margin-bottom:10px;">
+      <div style="font-weight:600;margin-bottom:4px;">${esc(g.grade)} · ${esc(g.subject)} <span class="meta">(${g.total_topics} syllabus topics)</span></div>
+      <table>
+        <thead><tr><th>Section</th><th>Last Topic</th><th>Status</th></tr></thead>
+        <tbody>
+          ${g.sections.map(sec => `<tr>
+            <td><strong>${esc(sec.section_name)}</strong></td>
+            <td>${esc(sec.last_topic || 'Not started')}</td>
+            <td>${sec.periods_behind > 0 ? `<span class="pill behind">${sec.periods_behind} behind</span>` : `<span class="pill ok">On pace</span>`}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  `).join('') : '<div class="meta">Add sections &amp; syllabus topics to see pacing across sections.</div>';
+
+  const logs = d.recent_logs || [];
+  document.getElementById('recentLogsWrap').innerHTML = logs.length ? `
+    <table>
+      <thead><tr><th>Date</th><th>Section</th><th>Subject</th><th>Topic</th><th>Status</th><th>Next</th></tr></thead>
+      <tbody>${logs.map(l => `<tr>
+        <td>${esc(l.taught_date)}</td>
+        <td><strong>${esc(l.section_name)}</strong></td>
+        <td>${esc(l.subject)}</td>
+        <td>${esc(l.last_topic)}</td>
+        <td>${esc(l.status)}</td>
+        <td>${esc(l.next_topic || '—')}</td>
+      </tr>`).join('')}</tbody>
+    </table>` : 'No lecture logs yet.';
+
+  const pxSel = document.getElementById('pxSlot');
+  pxSel.innerHTML = (d.all_slots || []).map(sl =>
+    `<option value="${esc(sl.slot_id)}">${esc(sl.day_name.slice(0,3))} ${esc(sl.start_time)} · ${esc(sl.section_name)} ${esc(sl.subject)} (${esc(sl.teacher_name || 'Unassigned')})</option>`
+  ).join('') || '<option value="">No timetable slots yet</option>';
+
+  const teachers = d.teachers || [];
+  const absSel = document.getElementById('absTeacher');
+  if (absSel) {
+    absSel.innerHTML = teachers.map(t => `<option value="${esc(t.teacher_id)}">${esc(t.name)}</option>`).join('') || '<option value="">No teachers yet</option>';
+  }
+  const pxDateEl = document.getElementById('pxDate');
+  if (pxDateEl && !pxDateEl.value) pxDateEl.value = d.date || '';
+  document.getElementById('teachersWrap').innerHTML = teachers.length ? `
+    <table>
+      <thead><tr><th>Name</th><th>Subjects</th><th>Private DM ID</th><th></th></tr></thead>
+      <tbody>${teachers.map(t => `<tr>
+        <td><strong>${esc(t.name)}</strong></td>
+        <td>${esc((t.subjects || []).join(', '))}</td>
+        <td>${esc(t.telegram_chat_id || '—')}</td>
+        <td><button class="danger" style="padding:4px 9px;" onclick="delTeacher('${esc(t.teacher_id)}')">Remove</button></td>
+      </tr>`).join('')}</tbody>
+    </table>` : '<div class="meta">No teachers registered yet.</div>';
+}
+
+function prefillLog(sec, subj, topic) {
+  document.getElementById('logSection').value = sec;
+  document.getElementById('logSubject').value = subj;
+  document.getElementById('logTopic').value = topic;
+  showTab('log', document.querySelectorAll('.tab')[1]);
+}
+async function submitLog() {
+  const res = await api('/api/school/progress', { method: 'POST', body: JSON.stringify({
+    section: document.getElementById('logSection').value.trim(),
+    subject: document.getElementById('logSubject').value.trim(),
+    last_topic: document.getElementById('logTopic').value.trim(),
+    status: document.getElementById('logStatus').value,
+    hw_summary: document.getElementById('logHw').value.trim(),
+    weak_point: document.getElementById('logWeak').value.trim(),
+  })});
+  if (res && res.ok) { toast('Saved topic progress!'); load(); }
+}
+async function addSlot() {
+  const res = await api('/api/school/slots', { method: 'POST', body: JSON.stringify({
+    section: document.getElementById('slSection').value.trim(),
+    subject: document.getElementById('slSubject').value.trim(),
+    teacher: document.getElementById('slTeacher').value.trim(),
+    room: document.getElementById('slRoom').value.trim(),
+    start_time: document.getElementById('slStart').value.trim(),
+    end_time: document.getElementById('slEnd').value.trim(),
+    days: document.getElementById('slDays').value.trim(),
+    minutes_before: Number(document.getElementById('slLead').value || 5),
+  })});
+  if (res && res.ok) { toast(`Added ${res.slots.length} slot(s).`); load(); }
+}
+async function importTimetable() {
+  const res = await api('/api/school/timetable/import-csv', { method: 'POST', body: JSON.stringify({
+    csv: document.getElementById('ttCsv').value,
+  })});
+  if (res && res.ok) {
+    toast(`Imported ${res.stats.added} slot(s), ${res.stats.skipped} skipped.`);
+    load();
+  }
+}
+async function importSyllabus() {
+  const res = await api('/api/school/syllabus/import-csv', { method: 'POST', body: JSON.stringify({
+    csv: document.getElementById('sylCsv').value,
+  })});
+  if (res && res.ok) {
+    toast(`Imported ${res.stats.added} syllabus topic(s).`);
+    load();
+  }
+}
+async function addTeacher() {
+  const res = await api('/api/school/teachers', { method: 'POST', body: JSON.stringify({
+    name: document.getElementById('tchName').value.trim(),
+    telegram_chat_id: document.getElementById('tchChat').value.trim(),
+    subjects: document.getElementById('tchSubj').value.trim(),
+  })});
+  if (res && res.ok) { toast('Teacher saved.'); load(); }
+}
+async function delTeacher(id) {
+  const res = await api('/api/school/teachers/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (res && res.ok) { toast('Teacher removed.'); load(); }
+}
+async function assignProxy(teacherOverride = '', slotOverride = '') {
+  const slot_id = slotOverride || document.getElementById('pxSlot').value;
+  if (!slot_id) { toast('Pick a slot first.'); return; }
+  const subName = teacherOverride || document.getElementById('pxTeacher').value.trim();
+  if (!subName) { toast('Enter or pick a substitute teacher.'); return; }
+  const res = await api('/api/school/proxy', { method: 'POST', body: JSON.stringify({
+    slot_id,
+    date: document.getElementById('pxDate').value || undefined,
+    substitute_teacher: subName,
+    reason: document.getElementById('pxReason').value.trim(),
+    send_telegram: true,
+  })});
+  if (res && res.ok) {
+    toast(res.telegram_sent ? 'Proxy assigned & Telegram brief sent!' : 'Proxy assigned (no Telegram DM sent).');
+    load();
+    suggestSubstitutes();
+  }
+}
+async function suggestSubstitutes() {
+  const slot_id = document.getElementById('pxSlot').value;
+  if (!slot_id) return;
+  const dt = document.getElementById('pxDate').value || '';
+  const d = await api(`/api/school/proxy/suggest?slot_id=${encodeURIComponent(slot_id)}&date=${encodeURIComponent(dt)}`);
+  if (!d) return;
+  const avail = d.available || [];
+  const busy = d.busy || [];
+  const wrap = document.getElementById('pxSuggestWrap');
+  if (!avail.length) {
+    wrap.innerHTML = `<div class="pill behind">No free teachers found for ${esc(d.slot.start_time)}–${esc(d.slot.end_time)}.</div>`;
+    return;
+  }
+  wrap.innerHTML = avail.map((c, idx) => `
+    <div class="slot" style="margin-bottom:8px;">
+      <div class="slot-head">
+        <div><strong>#${idx + 1} ${esc(c.name)}</strong> ${c.subject_match ? '<span class="pill ok">Subject Match</span>' : '<span class="pill">Free</span>'} ${c.knows_section ? '<span class="pill">Knows Section</span>' : ''}</div>
+        <button class="ok" style="padding:6px 11px;" onclick="assignProxy('${esc(c.teacher_id)}','${esc(d.slot.slot_id)}')">Assign &amp; Brief</button>
+      </div>
+      <div class="meta">${esc((c.reasons || []).join(' · '))}</div>
+    </div>`).join('')
+    + (busy.length ? `<div class="meta" style="margin-top:6px;">Busy: ${busy.map(b => `${esc(b.name)} (${esc(b.reason)})`).join(', ')}</div>` : '');
+}
+async function autoAssignBest() {
+  const slot_id = document.getElementById('pxSlot').value;
+  if (!slot_id) { toast('Pick a slot first.'); return; }
+  const res = await api('/api/school/proxy/auto-assign', { method: 'POST', body: JSON.stringify({
+    slot_id,
+    date: document.getElementById('pxDate').value || undefined,
+    reason: document.getElementById('pxReason').value.trim(),
+    send_telegram: true,
+  })});
+  if (res && res.ok) {
+    toast(`Assigned ${res.proxy.substitute_teacher_name}` + (res.telegram_sent ? ' & sent brief!' : '.'));
+    load(); suggestSubstitutes();
+  }
+}
+async function buildAbsencePlan() {
+  const tch = document.getElementById('absTeacher').value;
+  if (!tch) return;
+  const dt = document.getElementById('pxDate').value || '';
+  const d = await api(`/api/school/proxy/absence-plan?teacher=${encodeURIComponent(tch)}&date=${encodeURIComponent(dt)}`);
+  if (!d) return;
+  const periods = d.periods || [];
+  const wrap = document.getElementById('absPlanWrap');
+  if (!periods.length) {
+    wrap.innerHTML = `<div class="meta">${esc(d.absent_teacher.name)} has no scheduled lectures on ${esc(d.date)}.</div>`;
+    return;
+  }
+  wrap.innerHTML = periods.map(p => {
+    const sl = p.slot;
+    const rec = p.recommended;
+    return `<div class="slot" style="margin-bottom:8px;">
+      <div class="slot-head">
+        <div><strong>${esc(sl.start_time)}–${esc(sl.end_time)} · ${esc(sl.section_name)} ${esc(sl.subject)}</strong></div>
+        ${rec ? `<button class="warn" style="padding:6px 11px;" onclick="assignProxy('${esc(rec.teacher_id)}','${esc(sl.slot_id)}')">Assign ${esc(rec.name)}</button>` : '<span class="pill behind">No Free Match</span>'}
+      </div>
+      <div class="meta">${rec ? `Best match: <strong>${esc(rec.name)}</strong> (${esc((rec.reasons || []).join(' · '))})` : `All ${esc(p.busy_count)} other teachers are busy.`}</div>
+    </div>`;
+  }).join('');
+}
+async function sendBrief(slot_id) {
+  const res = await api('/api/school/alerts/send-brief', { method: 'POST', body: JSON.stringify({ slot_id }) });
+  if (res && res.ok) toast('Brief sent to teacher DM!');
+}
+
+let _libMeta = {};
+async function loadLibrary() {
+  const d = await api('/api/library/list');
+  if (!d) return;
+  const docs = d.docs || [];
+  document.getElementById('libDocCount').textContent = `${docs.length} file(s)`;
+  document.getElementById('libListWrap').innerHTML = docs.length ? `
+    <table>
+      <thead><tr><th>Board / Grade / Subject</th><th>File / Chapter</th><th>Topics</th><th></th></tr></thead>
+      <tbody>${docs.map(x => `<tr>
+        <td>${esc(x.board)} · ${esc(x.grade)} · ${esc(x.subject)}</td>
+        <td><strong>${esc(x.chapter)}</strong><div class="meta">${esc(x.filename)} (${esc(x.doc_type)})</div></td>
+        <td>${esc(x.topic_count)}</td>
+        <td style="white-space:nowrap;">
+          <button style="padding:4px 9px;" onclick="viewLibDoc('${esc(x.rel_path)}')">Edit</button>
+          <button class="danger" style="padding:4px 9px;" onclick="delLibDoc('${esc(x.rel_path)}')">Del</button>
+        </td>
+      </tr>`).join('')}</tbody>
+    </table>` : 'No chapters or syllabi uploaded yet.';
+}
+
+async function extractLibFile() {
+  const f = document.getElementById('libFile').files[0];
+  if (!f) { toast('Choose a .pdf, .md, or .txt file first.'); return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  fd.append('board', document.getElementById('libBoard').value.trim());
+  fd.append('grade', document.getElementById('libGrade').value.trim());
+  fd.append('subject', document.getElementById('libSubject').value.trim());
+  fd.append('chapter', document.getElementById('libChapter').value.trim());
+  fd.append('doc_type', document.getElementById('libDocType').value);
+  fd.append('refine_with_ai', document.getElementById('libRefineAi').checked ? '1' : '0');
+  const r = await fetch('/api/library/extract', { method: 'POST', headers: { 'Authorization': 'Bearer ' + TOKEN }, body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) { toast(j.error || 'Extract failed'); return; }
+  _libMeta = { chapter_no: j.chapter_no, source_file: f.name };
+  document.getElementById('libMd').value = j.markdown || '';
+  document.getElementById('libFilename').value = j.suggested_filename || '';
+  if (j.chapter) document.getElementById('libChapter').value = j.chapter;
+  document.getElementById('libWarn').textContent = (j.warnings || []).join(' · ');
+  document.getElementById('libTopicsPreview').innerHTML = (j.topics || []).slice(0, 10).map(t =>
+    `<span class="pill">${esc(t.seq)}. ${esc(t.topic_title)}</span>`
+  ).join('');
+  toast(`Extracted via ${j.method} (${j.page_count}p, ${(j.topics || []).length} topics)`);
+}
+
+async function saveLibDoc() {
+  const md = document.getElementById('libMd').value;
+  if (!md.trim()) { toast('Markdown box is empty.'); return; }
+  const res = await api('/api/library/save', { method: 'POST', body: JSON.stringify({
+    markdown: md,
+    board: document.getElementById('libBoard').value.trim(),
+    grade: document.getElementById('libGrade').value.trim(),
+    subject: document.getElementById('libSubject').value.trim(),
+    chapter: document.getElementById('libChapter').value.trim(),
+    chapter_no: _libMeta.chapter_no || null,
+    doc_type: document.getElementById('libDocType').value,
+    filename: document.getElementById('libFilename').value.trim(),
+    source_file: _libMeta.source_file || '',
+    sync_syllabus: true,
+  })});
+  if (res && res.ok) {
+    toast(`Saved ${res.doc.rel_path} · synced ${res.doc.synced_topics} syllabus topic(s)!`);
+    loadLibrary(); load();
+  }
+}
+
+async function viewLibDoc(rel) {
+  const res = await api('/api/library/chapter?path=' + encodeURIComponent(rel));
+  if (!res || !res.ok) return;
+  const m = res.meta || {};
+  document.getElementById('libBoard').value = m.board || 'NCERT';
+  document.getElementById('libGrade').value = m.grade || 'Grade 10';
+  document.getElementById('libSubject').value = m.subject || 'Maths';
+  document.getElementById('libChapter').value = m.chapter || '';
+  document.getElementById('libDocType').value = m.doc_type || 'chapter';
+  document.getElementById('libFilename').value = rel.split('/').pop();
+  document.getElementById('libMd').value = res.markdown || '';
+  document.getElementById('libTopicsPreview').innerHTML = (res.topics || []).slice(0, 10).map(t =>
+    `<span class="pill">${esc(t.seq)}. ${esc(t.topic_title)}</span>`
+  ).join('');
+  toast('Loaded chapter for editing.');
+}
+
+async function delLibDoc(rel) {
+  const res = await api('/api/library/chapter?path=' + encodeURIComponent(rel), { method: 'DELETE' });
+  if (res && res.ok) { toast('Deleted.'); loadLibrary(); }
+}
+
+async function searchLib() {
+  const q = document.getElementById('libSearchQ').value.trim();
+  if (!q) return;
+  const res = await api('/api/library/search?q=' + encodeURIComponent(q));
+  if (!res) return;
+  const hits = res.hits || [];
+  document.getElementById('libSearchWrap').innerHTML = hits.length ? hits.map(h => `
+    <div class="slot">
+      <div class="slot-head">
+        <strong>${esc(h.chapter)} — ${esc(h.heading)}</strong>
+        <span class="pill">${esc(h.board)} ${esc(h.grade)} ${esc(h.subject)}</span>
+      </div>
+      <div class="meta" style="white-space:pre-wrap;">${esc(h.snippet)}</div>
+    </div>`).join('') : '<div class="meta">No matching textbook sections found.</div>';
+}
+
+async function syncAllLib() {
+  const res = await api('/api/library/sync-syllabus', { method: 'POST', body: JSON.stringify({}) });
+  if (res && res.ok) { toast(`Synced ${res.synced_topics} syllabus topic(s)!`); load(); }
+}
+
+async function loadExcelFiles() {
+  const d = await api('/api/school/timetable/files');
+  if (!d) return;
+  document.getElementById('xlFolderTag').textContent = (d.files || []).length + ' file(s)';
+  const rows = d.files || [];
+  document.getElementById('xlFilesWrap').innerHTML = rows.length
+    ? rows.map(f => `<div style="margin-top:4px;">• <strong>${esc(f.filename)}</strong> ${f.is_template ? '<span class="pill">TEMPLATE</span>' : (f.last_synced ? `<span class="pill ok">Synced ${esc(f.last_synced)}</span>` : '<span class="pill">Pending</span>')}</div>`).join('')
+    : 'No .xlsx / .xls files yet.';
+}
+async function uploadExcelTt() {
+  const f = document.getElementById('xlFile').files[0];
+  if (!f) { toast('Choose an .xlsx or .xls file first.'); return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  const r = await fetch('/api/school/timetable/import-excel', { method: 'POST', headers: { 'Authorization': 'Bearer ' + TOKEN }, body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) { toast(j.error || 'Excel import failed'); return; }
+  toast(`Synced ${j.stats.slots_added} slot(s), ${j.stats.teachers_synced} teacher(s)!`);
+  loadExcelFiles(); load();
+}
+async function scanExcelFolder() {
+  const res = await api('/api/school/timetable/sync-folder', { method: 'POST', body: JSON.stringify({}) });
+  if (res && res.ok) {
+    toast(`Scanned folder: ${(res.files_synced || []).length} updated, ${(res.errors || []).length} error(s).`);
+    loadExcelFiles(); load();
+  }
+}
+
+load();
+loadExcelFiles();
+</script>
+</body>
+</html>

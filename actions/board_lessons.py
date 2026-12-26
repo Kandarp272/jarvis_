@@ -8,11 +8,12 @@ from core.board_store import format_lesson_detail, list_lessons, load_lesson
 TOOL = {
     "name": "board_lessons",
     "description": (
-        "Write detailed, verified classroom notes, full step-by-step derivations, and multiple worked examples "
-        "directly onto the built-in Smart Blackboard in Veridic's live animated handwriting (no PDF created!), "
-        "control the board (open/new_page/clear/save), or recall saved Smart Blackboard lessons "
-        "(latest/list/search/read). Use this whenever the user asks to 'write on the board', 'board par likho', "
-        "'explain on the blackboard', or teach a derivation/formula visually on the board. "
+        "Draw labeled chalk diagrams LIVE on the built-in Smart Blackboard (action='draw'), "
+        "write detailed verified classroom notes/derivations/examples live in animated handwriting "
+        "(action='write', no PDF created!), control the board (open/new_page/clear/save), or recall "
+        "saved Smart Blackboard lessons (latest/list/search/read). "
+        "ALWAYS call action='draw' when asked to draw any diagram, ray diagram, circuit, triangle, "
+        "graph, parabola, wave, atom, benzene, prism, cell, or visual sketch on the board. "
         "NEVER use this when the user asks for a PDF — use notes_generator for PDFs."
     ),
     "parameters": {
@@ -20,9 +21,10 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "enum": ["write", "open", "new_page", "clear", "save", "latest", "list", "search", "read"],
+                "enum": ["draw", "write", "open", "new_page", "clear", "save", "latest", "list", "search", "read"],
                 "description": (
-                    "write: open Smart Blackboard and hand-write notes live; "
+                    "draw: draw a live labeled vector diagram in chalk on the Smart Blackboard; "
+                    "write: open Smart Blackboard and hand-write notes/derivations live; "
                     "open/new_page/clear/save: control the built-in Smart Blackboard; "
                     "latest/list/search/read: read saved lessons from memory."
                 ),
@@ -120,9 +122,54 @@ def execute(parameters: dict[str, Any] | None = None, player=None, **_kw) -> str
             return f"Smart Blackboard action '{action}' completed."
         return "Smart Blackboard UI is not attached in this session."
 
+    if action == "draw":
+        topic = str(params.get("topic") or "").strip()
+        context = str(params.get("content") or "").strip()
+        if not topic:
+            return "Please tell me which diagram to draw on the board."
+        from core.board_diagrams import get_diagram
+        spec = get_diagram(topic, context=context)
+        if not spec:
+            return (
+                f"I could not generate a clean diagram for '{topic}' right now "
+                "(try again when online or try a topic like concave mirror, convex lens, "
+                "series circuit, parallel circuit, right triangle, parabola, wave, prism, Bohr atom, benzene, or plant cell)."
+            )
+        if player and hasattr(player, "board_command"):
+            player.board_command("draw", {
+                "title": spec.get("title") or topic.title(),
+                "diagram": spec,
+                "subject": str(params.get("subject") or "").strip(),
+                "grade": str(params.get("grade") or "").strip(),
+                "new_page": bool(params.get("new_page", False)),
+                "animate": True,
+                "auto_save": True,
+            })
+            return f"Opened Smart Blackboard and started drawing '{spec.get('title') or topic}' live in chalk."
+        return f"Prepared diagram '{spec.get('title') or topic}' ({len(spec.get('shapes', []))} shapes, {len(spec.get('strokes', []))} curves)."
+
     if action == "write":
         topic = str(params.get("topic") or "").strip()
         content = str(params.get("content") or "").strip()
+        # Hard guard: if the caller asked to draw/sketch a diagram via 'write', actually DRAW it!
+        if player and hasattr(player, "board_command"):
+            try:
+                from core.board_diagrams import get_diagram, is_diagram_request
+                if is_diagram_request(topic, content):
+                    spec = get_diagram(topic, context=content)
+                    if spec:
+                        player.board_command("draw", {
+                            "title": spec.get("title") or topic.title(),
+                            "diagram": spec,
+                            "subject": str(params.get("subject") or "").strip(),
+                            "grade": str(params.get("grade") or "").strip(),
+                            "new_page": bool(params.get("new_page", False)),
+                            "animate": True,
+                            "auto_save": True,
+                        })
+                        return f"Opened Smart Blackboard and started drawing '{spec.get('title') or topic}' live in chalk."
+            except Exception as exc:
+                print(f"[board_lessons] diagram auto-route skipped: {exc}")
         if not content and topic:
             content = _draft_verified_notes(topic)
         if not content:
@@ -172,3 +219,6 @@ def execute(parameters: dict[str, Any] | None = None, player=None, **_kw) -> str
             lines.append(f"- [{e['id']}] {e.get('title','Untitled')} ({meta}, {e.get('page_count',1)}p)" + (f": {snip}" if snip else ""))
         return "\n".join(lines)
     return f"Unknown board_lessons action: {action}"
+
+
+TOOL["handler"] = execute

@@ -60,7 +60,7 @@ class NoticeRow(QFrame):
         head.addWidget(self._title_lbl, stretch=1)
 
         self._time_lbl = QLabel(self.stamp)
-        self._time_lbl.setFont(px_font(11, mono=True))
+        self._time_lbl.setFont(px_font(11))
         self._time_lbl.setStyleSheet(f"color: {C.MUTED}; background: transparent; border: none;")
         head.addWidget(self._time_lbl)
 

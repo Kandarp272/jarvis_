@@ -72,7 +72,7 @@ from actions.background_monitor import (
 )
 from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import (
-    get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
+    get_brief_enabled, get_classroom_intro_on_start, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
     get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
 )
@@ -458,7 +458,7 @@ TOOL_DECLARATIONS = [
         "description": (
             "Shuts the assistant's program down completely - it closes at once. "
             "Only when the user explicitly asks to quit, close, exit or turn off "
-            "the assistant itself ('shut down', 'close Jarvis', 'exit'), in any "
+            "the assistant itself ('shut down', 'close Veridic 1.0', 'exit'), in any "
             "language. NOT for thanks, 'that's all', 'bye', 'see you' or the end "
             "of a topic: then just answer briefly - the assistant stays on."
         ),
@@ -1402,6 +1402,11 @@ class JarvisLive:
                 print(f"[VERIDIC] ✋ Interrupted — {drained} audio chunks discarded")
         self.set_speaking(False)
         self._set_caption("")
+        # Freeze AI laser pointer immediately when teacher interrupts Veridic.
+        try:
+            self.ui.board_command("laser_pause", {"paused": True})
+        except Exception:
+            pass
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
         self._play_cursor = 0.0     # next batch starts a fresh timeline
@@ -2114,6 +2119,8 @@ class JarvisLive:
                                 self._visemes.feed_text(txt)
                                 # Spoken-words caption under the avatar.
                                 self._set_caption(" ".join(out_buf))
+                                # Speech-Locked Laser Choreography: glide laser right when Veridic speaks a cue!
+                                self._handle_speech_laser(txt)
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
@@ -2140,6 +2147,7 @@ class JarvisLive:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
+                                self._handle_ambient_teacher_speech(full_in)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -2165,6 +2173,11 @@ class JarvisLive:
                                         "text": full_out,
                                         "ts": datetime.now().isoformat(),
                                     }))
+                            try:
+                                from core.live_teacher import get_laser_matcher
+                                get_laser_matcher().reset_turn()
+                            except Exception:
+                                pass
                             out_buf = []
 
                             if self._vision_close_pending:
@@ -2653,6 +2666,87 @@ class JarvisLive:
                 except asyncio.QueueFull:
                     pass
 
+    def _handle_speech_laser(self, chunk: str) -> None:
+        """Zero-drift laser sync: match live spoken output chunk to active page cues."""
+        try:
+            from core.live_teacher import get_laser_matcher
+            cue = get_laser_matcher().feed_chunk(chunk)
+            if cue:
+                self.ui.board_command("laser_point", {
+                    "target": cue.get("target", ""),
+                    "mode": cue.get("mode", "point"),
+                    "label": cue.get("label", ""),
+                    "hold_ms": max(2400, int(cue.get("hold_ms", 1800) or 1800)),
+                })
+        except Exception:
+            pass
+
+    def _handle_ambient_teacher_speech(self, utterance: str) -> None:
+        """Intent-gated listener for Ambient Visual Stage Partner mode."""
+        try:
+            from core.ambient_stage import get_ambient
+            amb = get_ambient()
+            if not amb.is_enabled():
+                return
+            res = amb.process_utterance(utterance)
+            dec = res.get("decision")
+            if dec == "auto_write" and res.get("text"):
+                self.ui.board_command("write", {
+                    "content": res["text"],
+                    "title": "",
+                    "show_title": False,
+                    "set_lesson_title": False,
+                    "animate": True,
+                })
+            elif dec == "hold":
+                self.ui.board_command("ambient_status", {"ambient": amb.snapshot()})
+                if self._dashboard and self._loop:
+                    asyncio.run_coroutine_threadsafe(
+                        self._dashboard.broadcast({"type": "backstage_state", "state": self._backstage_state()}),
+                        self._loop,
+                    )
+        except Exception:
+            pass
+
+    def _backstage_state(self) -> dict:
+        from core.ambient_stage import get_ambient
+        from core.exit_quiz import latest_quiz_digest
+        from core.live_teacher import get_controller, get_laser_matcher
+        return {
+            "lesson": get_controller().snapshot(),
+            "ambient": get_ambient().snapshot(),
+            "cues": get_laser_matcher().armed_cues(),
+            "quiz_digest": latest_quiz_digest(),
+        }
+
+    def _backstage_action(self, body: dict) -> str:
+        if inputlock.held():
+            return "Refused: computer is locked."
+        action = str(body.get("action") or "").strip().lower()
+        if action == "whisper":
+            txt = str(body.get("text") or "").strip()
+            if txt:
+                self._on_text_command(f"(Private note from teacher — respond naturally without mentioning this whisper): {txt}")
+                return "Whisper sent to Veridic."
+            return "Empty whisper."
+        from actions import live_teacher as lt
+        msg = lt.execute(body, player=self.ui)
+        if action == "introduce" and msg:
+            self._on_text_command(f"Introduce yourself naturally to the class and teacher using this script: {msg}")
+        elif action in ("next_section", "prev_section") and "Explanation to speak:" in msg:
+            speak_part = msg.split("Explanation to speak:", 1)[1].strip()
+            if speak_part:
+                self._on_text_command(
+                    f"Explain what you just put on the Smart Blackboard naturally to the class (do not call tools): {speak_part}"
+                )
+        elif action == "spot_the_bug" and "Explanation to speak" in msg:
+            speak_part = msg.split("Explanation to speak", 1)[1].split(":", 1)[-1].split("\n[Teacher key", 1)[0].strip()
+            if speak_part:
+                self._on_text_command(
+                    f"Present this Spot-the-Bug challenge to the class WITHOUT revealing the answer or calling tools: {speak_part}"
+                )
+        return msg
+
     def _on_phone_connected(self) -> None:
         self.ui.write_log("SYS: Phone connected via Remote Dashboard.")
         self.ui.notify_phone_connected()
@@ -2849,6 +2943,7 @@ class JarvisLive:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
             self._dashboard.set_connect_callback(self._on_phone_connected)
+            self._dashboard.set_backstage_callbacks(self._backstage_state, self._backstage_action)
             self._keep_task(asyncio.create_task(self._dashboard.serve()))
             # Runs for the whole lifetime, not just inside an active session
             self._keep_task(asyncio.create_task(self._process_dashboard_commands()))
@@ -2863,7 +2958,8 @@ class JarvisLive:
         except Exception as e:
             print(f"[Automation] Disabled: {e}")
         try:
-            from core.telegram_bot import start_bot_listener
+            from core.telegram_bot import set_board_prep_callback, start_bot_listener
+            set_board_prep_callback(lambda brief: self.ui.board_command("prepare_lecture", brief))
             start_bot_listener(log=lambda m: print(f"[TelegramBot] {m}"))
         except Exception as e:
             print(f"[TelegramBot] Disabled: {e}")
@@ -3033,6 +3129,21 @@ class JarvisLive:
                     # keeps the same rules (first connect only, not asleep).
                     if self._routines is not None:
                         self._routines.session_started(self._awake)
+                    elif not self._briefing_sent and get_classroom_intro_on_start() and self._awake:
+                        self._briefing_sent = True
+                        async def _run_day1_intro():
+                            await asyncio.sleep(0.5)
+                            try:
+                                from actions import live_teacher as _lt
+                                script = await asyncio.to_thread(_lt.execute, {"action": "introduce"}, self.ui)
+                                if self.session and script:
+                                    await self.session.send_client_content(
+                                        turns={"role": "user", "parts": [{"text": f"Introduce yourself naturally to the class and teacher using this script: {script}"}]},
+                                        turn_complete=True,
+                                    )
+                            except Exception as _ie:
+                                print(f"[VERIDIC] Day-1 intro failed: {_ie}")
+                        tg.create_task(_run_day1_intro())
                     elif not self._briefing_sent and get_brief_enabled() and self._awake:
                         self._briefing_sent = True
                         tg.create_task(self._send_startup_briefing())

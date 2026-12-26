@@ -38,8 +38,60 @@ def _save_state(data: dict) -> None:
     tmp.replace(p)
 
 
+def _check_school_hub(log, now: datetime) -> None:
+    from core import school_hub
+    from core.timetable_excel import sync_timetable_folder
+    from core.telegram_n8n import get_chat_id, load_config, send_text
+    try:
+        sync_res = sync_timetable_folder()
+        for fs in sync_res.get("files_synced") or []:
+            log(f"timetable excel synced: {fs.get('file')} ({fs.get('slots_added', 0)} slots)")
+        for err in sync_res.get("errors") or []:
+            log(f"timetable excel error: {err}")
+    except Exception as exc:
+        log(f"timetable excel sync skipped: {exc}")
+    cfg = load_config()
+    if not cfg.get("timetable_reminders_enabled", True):
+        return
+    fallback_chat = get_chat_id(cfg)
+    for brief in school_hub.due_pre_lecture_alerts(now):
+        # Strictly route to the teacher's private DM (or owner fallback) — never a student group!
+        target_chat = str(brief.get("teacher_chat_id") or fallback_chat or "").strip()
+        if not target_chat:
+            continue
+        ok, detail = send_text(
+            brief["text"],
+            event="school_hub_brief",
+            chat_id=target_chat,
+            reply_markup=brief.get("reply_markup"),
+            timeout=10,
+        )
+        if ok:
+            school_hub.mark_alert_sent(brief["alert_key"], "pre_lecture")
+            log(f"lecture brief sent: {brief['section_name']} {brief['subject']} -> {brief.get('teacher_name') or target_chat}")
+        else:
+            log(f"lecture brief failed: {detail}")
+    for chk in school_hub.due_post_lecture_checkins(now):
+        target_chat = str(chk.get("teacher_chat_id") or fallback_chat or "").strip()
+        if not target_chat:
+            continue
+        ok, detail = send_text(
+            chk["text"],
+            event="school_hub_checkin",
+            chat_id=target_chat,
+            reply_markup=chk.get("reply_markup"),
+            timeout=10,
+        )
+        if ok:
+            school_hub.mark_alert_sent(chk["alert_key"], "post_checkin")
+            log(f"post-lecture check-in sent: {chk['section_name']} {chk['subject']}")
+        else:
+            log(f"post-lecture check-in failed: {detail}")
+
+
 def _check_timetable(log, now: datetime) -> None:
     from core.timetable import due_reminders
+    from core import school_hub
     from core.telegram_n8n import get_chat_id, load_config, send_text
     cfg = load_config()
     if not cfg.get("timetable_reminders_enabled", True):
@@ -47,9 +99,12 @@ def _check_timetable(log, now: datetime) -> None:
     chat = get_chat_id(cfg)
     if not chat:
         return
+    managed = school_hub.managed_legacy_ids()
     with _state_lock:
         state = _load_state()
     for item in due_reminders(now):
+        if str(item.get("id") or "") in managed:
+            continue
         key = item["remind_key"]
         if state.get(key):
             continue
@@ -106,6 +161,7 @@ def _loop(log) -> None:
     while not _stop.is_set():
         try:
             now = datetime.now()
+            _check_school_hub(log, now)
             _check_timetable(log, now)
             _check_weekly(log, now)
         except Exception as exc:

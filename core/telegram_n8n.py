@@ -111,14 +111,69 @@ def _telegram_request(url: str, body: bytes, content_type: str,
 
 
 def _telegram_send_message(token: str, chat: str, text: str,
-                           timeout: float) -> tuple[bool, str]:
-    payload = {
+                           timeout: float,
+                           reply_markup: dict | None = None) -> tuple[bool, str]:
+    payload: dict = {
         "chat_id": chat,
         "text": text,
     }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     return _telegram_request(
         f"{TELEGRAM_API}/bot{token}/sendMessage",
+        body,
+        "application/json",
+        timeout,
+    )
+
+
+def answer_callback_query(callback_query_id: str, text: str = "",
+                          timeout: float = 10.0) -> tuple[bool, str]:
+    """Dismiss Telegram's inline button spinner with a short toast."""
+    cid = str(callback_query_id or "").strip()
+    if not cid:
+        return False, "Missing callback_query_id"
+    token = get_bot_token()
+    if not token:
+        return False, "Telegram bot token not configured"
+    payload: dict = {"callback_query_id": cid}
+    if text:
+        payload["text"] = str(text)[:200]
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return _telegram_request(
+        f"{TELEGRAM_API}/bot{token}/answerCallbackQuery",
+        body,
+        "application/json",
+        timeout,
+    )
+
+
+def _telegram_send_poll(token: str, chat: str, question: str,
+                        options: list[str], correct_option_id: int,
+                        explanation: str = "", is_anonymous: bool = True,
+                        timeout: float = 15.0) -> tuple[bool, str]:
+    clean_q = str(question or "").strip()[:300]
+    clean_opts = [str(o or "").strip()[:100] for o in (options or []) if str(o or "").strip()][:10]
+    if not clean_q:
+        return False, "Quiz poll question cannot be empty."
+    if len(clean_opts) < 2:
+        return False, "Quiz poll requires at least 2 options."
+    idx = max(0, min(len(clean_opts) - 1, int(correct_option_id)))
+    payload: dict = {
+        "chat_id": chat,
+        "question": clean_q,
+        "options": clean_opts,
+        "type": "quiz",
+        "correct_option_id": idx,
+        "is_anonymous": bool(is_anonymous),
+    }
+    exp = str(explanation or "").strip()[:200]
+    if exp:
+        payload["explanation"] = exp
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return _telegram_request(
+        f"{TELEGRAM_API}/bot{token}/sendPoll",
         body,
         "application/json",
         timeout,
@@ -180,14 +235,15 @@ def _post(payload: dict, timeout: float = 10.0) -> tuple[bool, str]:
 
 
 def send_text(message: str, event: str = "notification", chat_id: str = "",
-              extra: dict | None = None, timeout: float = 10.0) -> tuple[bool, str]:
+              extra: dict | None = None, timeout: float = 10.0,
+              reply_markup: dict | None = None) -> tuple[bool, str]:
     cfg = load_config()
     chat = get_chat_id(cfg, chat_id)
     token = get_bot_token(cfg)
     if token:
         if not chat:
             return False, "Telegram chat ID is not configured (set telegram_chat_id in config/api_keys.json)"
-        return _telegram_send_message(token, chat, str(message), timeout)
+        return _telegram_send_message(token, chat, str(message), timeout, reply_markup=reply_markup)
     if not get_webhook_url(cfg):
         return False, "Telegram bot token or n8n webhook URL is not configured (set telegram_bot_token or n8n_webhook_url in config/api_keys.json)"
     payload = {
@@ -198,9 +254,37 @@ def send_text(message: str, event: str = "notification", chat_id: str = "",
         "message": message,
         "text": message,
     }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     if extra:
         payload.update(extra)
     return _post(payload, timeout=timeout)
+
+
+def send_poll(question: str, options: list[str], correct_option_id: int = 0,
+              explanation: str = "", chat_id: str = "",
+              is_anonymous: bool = True, timeout: float = 15.0) -> tuple[bool, str]:
+    """Send a native Telegram quiz poll via Bot API sendPoll."""
+    clean_q = str(question or "").strip()
+    clean_opts = [str(o or "").strip() for o in (options or []) if str(o or "").strip()]
+    if not clean_q:
+        return False, "Quiz poll question cannot be empty."
+    if len(clean_opts) < 2:
+        return False, "Quiz poll requires at least 2 options."
+    cfg = load_config()
+    chat = get_chat_id(cfg, chat_id)
+    token = get_bot_token(cfg)
+    if not token:
+        return False, (
+            "Telegram bot token is not configured for native quiz polls "
+            "(set telegram_bot_token in config/api_keys.json)"
+        )
+    if not chat:
+        return False, "Telegram chat ID is not configured (set telegram_chat_id in config/api_keys.json)"
+    return _telegram_send_poll(
+        token, chat, clean_q, clean_opts, correct_option_id,
+        explanation=explanation, is_anonymous=is_anonymous, timeout=timeout,
+    )
 
 
 def send_document(file_path: str | Path, caption: str = "", event: str = "document",
@@ -239,3 +323,29 @@ def send_document(file_path: str | Path, caption: str = "", event: str = "docume
     if extra:
         payload.update(extra)
     return _post(payload, timeout=timeout)
+
+
+def send_poll(question: str, options: list[str], correct_option_id: int = 0,
+              explanation: str = "", chat_id: str = "",
+              is_anonymous: bool = True, timeout: float = 15.0) -> tuple[bool, str]:
+    """Send a native Telegram quiz poll via Bot API sendPoll."""
+    clean_q = str(question or "").strip()
+    clean_opts = [str(o or "").strip() for o in (options or []) if str(o or "").strip()]
+    if not clean_q:
+        return False, "Quiz poll question cannot be empty."
+    if len(clean_opts) < 2:
+        return False, "Quiz poll requires at least 2 options."
+    cfg = load_config()
+    chat = get_chat_id(cfg, chat_id)
+    token = get_bot_token(cfg)
+    if not token:
+        return False, (
+            "Telegram bot token is not configured for native quiz polls "
+            "(set telegram_bot_token in config/api_keys.json)"
+        )
+    if not chat:
+        return False, "Telegram chat ID is not configured (set telegram_chat_id in config/api_keys.json)"
+    return _telegram_send_poll(
+        token, chat, clean_q, clean_opts, correct_option_id,
+        explanation=explanation, is_anonymous=is_anonymous, timeout=timeout,
+    )

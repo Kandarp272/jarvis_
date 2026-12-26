@@ -367,3 +367,138 @@ def test_long_derivation_splits_cleanly_inside_board():
         )
         assert it["y"] + h <= _CANVAS_H - 20.0
     board.deleteLater()
+
+
+def test_board_diagrams_curated_and_gemini_sanitization():
+    from core import board_diagrams, gemini
+
+    for q in (
+        "concave mirror ray diagram",
+        "convex lens",
+        "series circuit",
+        "parallel circuit",
+        "pythagoras right triangle",
+        "parabola",
+        "prism dispersion",
+        "bohr atom",
+        "benzene ring",
+        "plant cell",
+    ):
+        spec = board_diagrams.get_diagram(q)
+        assert spec is not None, f"Missing curated diagram for {q!r}"
+        assert spec["shapes"] or spec["strokes"]
+
+    fake = {
+        "title": "Simple Pendulum",
+        "shapes": [
+            {"kind": "line", "x1": 800, "y1": -50, "x2": 950, "y2": 620, "color": "cyan", "width": 3.5},
+            {"kind": "circle", "x": 910, "y": 580, "w": 80, "h": 80, "color": "gold"},
+        ],
+        "curves": [{"pts": [[700, 560], [850, 620], [1000, 560]], "color": "white"}],
+        "labels": [{"text": "**Bob**", "x": 1000, "y": 600, "color": "lime"}],
+    }
+    with patch.object(gemini, "as_json", return_value=fake) as m:
+        custom = board_diagrams.get_diagram("simple pendulum")
+    assert m.called
+    assert custom is not None
+    assert custom["shapes"][0]["y1"] >= 70
+    assert custom["shapes"][0]["color"] == "blue"
+    assert custom["texts"][0]["text"] == "Bob"
+    assert custom["texts"][0]["color"] == "green"
+
+
+def test_draw_voice_command_and_live_animation_commit():
+    from actions import board_lessons
+    from gui.window import MainWindow
+
+    class _FakePlayer:
+        def __init__(self):
+            self.calls = []
+
+        def board_command(self, action, payload=None):
+            self.calls.append((action, payload))
+
+    fp = _FakePlayer()
+    msg = board_lessons.execute({"action": "draw", "topic": "concave mirror ray diagram"}, player=fp)
+    assert fp.calls and fp.calls[0][0] == "draw"
+    assert fp.calls[0][1]["animate"] is True
+    assert "concave mirror" in msg.lower()
+
+    with patch("memory.config_manager.update_config"), patch("memory.config_manager.save_hud_style"):
+        win = MainWindow("")
+        win.resize(1366, 768)
+        win.show()
+        _app.processEvents()
+        with patch.object(win._board, "save_current") as mock_save:
+            win._on_board_action("draw", {
+                "title": fp.calls[0][1]["title"],
+                "diagram": fp.calls[0][1]["diagram"],
+                "animate": True,
+                "auto_save": True,
+            })
+            _app.processEvents()
+            assert win._mode == "board"
+            assert win._board.canvas._diag_active is not None
+            assert win._board._pending_auto_save is True
+            mock_save.assert_not_called()
+            win._board.canvas.finish_handwriting()
+            _app.processEvents()
+            assert len(win._board.canvas.page["shapes"]) > 4
+            assert len(win._board.canvas.page["strokes"]) >= 1
+            mock_save.assert_called_once()
+        win.close()
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_diagram_requests_auto_upgrade_from_write_and_never_overlap():
+    from actions import board_lessons
+    from gui.blackboard import SmartBlackboard
+    from plugins import smart_board
+
+    class _FakePlayer:
+        def __init__(self):
+            self.calls = []
+
+        def board_command(self, action, payload=None):
+            self.calls.append((action, payload))
+
+        def write_log(self, _msg):
+            pass
+
+    # Exact screenshot case 1: board_lessons(action='write') with "Draw a Plant Cell Diagram"
+    p1 = _FakePlayer()
+    board_lessons.execute({
+        "action": "write",
+        "topic": "Draw a Plant Cell Diagram",
+        "content": "Topic: Cell Structure\nTask: Sketch visual representation",
+    }, player=p1)
+    assert p1.calls and p1.calls[0][0] == "draw"
+    assert len(p1.calls[0][1]["diagram"]["shapes"]) >= 5
+
+    # Exact screenshot case 2: smart_board(action='handwritten_notes') with "PLANT CELL STRUCTURE"
+    p2 = _FakePlayer()
+    smart_board.run({"action": "handwritten_notes", "topic": "PLANT CELL STRUCTURE"}, player=p2)
+    assert p2.calls and p2.calls[0][0] == "draw"
+    assert len(p2.calls[0][1]["diagram"]["shapes"]) >= 5
+
+    # Two sequential AI notes must NEVER collide on the same page
+    b = SmartBlackboard()
+    b.add_ai_note("First note text", title="First", animate=False)
+    assert len(b.canvas.pages) == 1
+    b.add_ai_note("Second note text", title="Second", animate=False)
+    assert len(b.canvas.pages) == 2
+    assert b.canvas.page_idx == 1
+    b.deleteLater()
+
+
+def test_organic_anatomy_diagrams_use_real_textbook_image():
+    from core import board_diagrams
+
+    assert board_diagrams._prefers_real_image("Major Regions of the Human Brain") is True
+    assert board_diagrams._prefers_real_image("Human Heart Anatomy") is True
+    assert board_diagrams._prefers_real_image("Concave Mirror Ray Diagram") is False
+    with patch.object(board_diagrams, "fetch_diagram_image", return_value="C:/tmp/fake_brain.png") as mf:
+        spec = board_diagrams.get_diagram("Major Regions of the Human Brain")
+    assert mf.called
+    assert spec is not None and spec.get("image_path") == "C:/tmp/fake_brain.png"

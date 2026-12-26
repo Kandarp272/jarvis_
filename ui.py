@@ -412,6 +412,30 @@ class JarvisUI:
         except Exception:
             pass
 
+    def board_command_sync(self, action: str, payload: dict | None = None,
+                           timeout: float = 15.0) -> dict:
+        """Thread-safe synchronous board call (e.g. exact PDF export with zero race).
+
+        Emits the Qt signal and waits on a ``threading.Event`` populated on the
+        Qt main thread. If already on the Qt main thread, runs directly.
+        """
+        from PyQt6.QtCore import QThread
+        data = dict(payload or {})
+        evt = threading.Event()
+        result: dict = {}
+        data["_done_event"] = evt
+        data["_result"] = result
+        try:
+            app = QApplication.instance()
+            if app is not None and QThread.currentThread() == app.thread():
+                self._win._on_board_action(str(action or "open"), data)
+                return result
+            self._win._board_action_sig.emit(str(action or "open"), data)
+            evt.wait(timeout=max(0.5, float(timeout or 15.0)))
+            return result
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def write_on_board(self, content: str, title: str = "", subject: str = "",
                        grade: str = "", animate: bool = True,
                        new_page: bool = False, clear: bool = False,

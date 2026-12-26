@@ -97,7 +97,7 @@ from gui.providers_panel import (
 
 from PyQt6.QtWidgets import QGridLayout
 
-from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css, serif_font, with_alpha
+from gui.style import DISPLAY_CSS, btn_css, ensure_app_fonts, hud_font, px_font, scroll_css, serif_font, with_alpha
 from gui.look import LOOK, AppearanceOverlay, Dock, DockButton, HudRoot, connector
 from gui.notice_board import NoticeBoard
 from gui.overlays import _framed as _hud_framed
@@ -154,11 +154,12 @@ class MainWindow(QMainWindow):
 
     def __init__(self, face_path: str):
         super().__init__()
+        ensure_app_fonts(QApplication.instance())
         self._face_path = face_path
 
         # Load customization from config
         _cfg = _read_full_config()
-        self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
+        self._assistant_name = str(_cfg.get("assistant_name") or "").strip() or APP_VERSION
         _display = self._assistant_name.upper()
 
         self._mode = "assistant"
@@ -172,7 +173,7 @@ class MainWindow(QMainWindow):
         if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
             apply_ui_accent(_ui_color)
 
-        self.setWindowTitle(APP_VERSION if _display == APP_VERSION else f"{_display} — {APP_VERSION}")
+        self._update_window_title()
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
 
@@ -470,6 +471,7 @@ class MainWindow(QMainWindow):
         self._board.lesson_saved.connect(self._on_board_saved)
         self._board.ask_ai_requested.connect(self._on_board_ask_ai)
         self._board.back_to_avatar.connect(self._toggle_board)
+        self._board.lesson_control_requested.connect(self._on_board_lesson_control)
         self._board.hide()
         _cc.addWidget(self._board, stretch=1)
 
@@ -1637,53 +1639,365 @@ class MainWindow(QMainWindow):
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(prompt,), daemon=True).start()
 
+    def _on_board_lesson_control(self, cmd: str) -> None:
+        """Handle clicks on the Smart Blackboard's live co-teacher control bar."""
+        raw_cmd = str(cmd or "").strip().lower()
+        if raw_cmd == "toggle_ambient":
+            from core.ambient_stage import get_ambient
+            amb = get_ambient()
+            new_on = not amb.is_enabled()
+            amb.set_enabled(new_on)
+            self._board.update_ambient_badge(amb.snapshot())
+            self._log_sig.emit(f"SYS: Ambient Visual Stage Partner {'ON' if new_on else 'OFF'}.")
+            return
+        if raw_cmd == "open_backstage":
+            if callable(self.on_remote_clicked):
+                info = self.on_remote_clicked()
+                if info and info[0]:
+                    url, key = info[0], info[1]
+                    self._show_notice(
+                        "Backstage Glass ready",
+                        f"Open {url}/backstage on your phone (pairing key: {key})",
+                        "info",
+                    )
+                    return
+            self._show_notice(
+                "Backstage Glass",
+                "Open Remote Control from the sidebar first to connect your teacher phone over LAN.",
+                "info",
+            )
+            return
+        action_map = {
+            "prev": "prev_section",
+            "pause": "pause",
+            "resume": "resume",
+            "next": "next_section",
+            "detour": "detour",
+            "promote_detour": "promote_detour",
+            "dismiss_detour": "dismiss_detour",
+            "stop": "stop",
+            "send_pdf": "finish_and_send_pdf",
+            "spot_bug": "spot_the_bug",
+            "send_quiz": "send_exit_quiz",
+            "intro": "introduce",
+        }
+        mapped = action_map.get(raw_cmd)
+        if not mapped:
+            return
+
+        class _WinPlayerShim:
+            def __init__(self, win):
+                self._win = win
+
+            def board_command(self, action: str, payload: dict | None = None) -> None:
+                self._win._board_action_sig.emit(str(action or "open"), dict(payload or {}))
+
+            def board_command_sync(self, action: str, payload: dict | None = None,
+                                   timeout: float = 15.0) -> dict:
+                from PyQt6.QtCore import QThread
+                data = dict(payload or {})
+                evt = threading.Event()
+                result: dict = {}
+                data["_done_event"] = evt
+                data["_result"] = result
+                app = QApplication.instance()
+                if app is not None and QThread.currentThread() == app.thread():
+                    self._win._on_board_action(str(action or "open"), data)
+                    return result
+                self._win._board_action_sig.emit(str(action or "open"), data)
+                evt.wait(timeout=max(0.5, float(timeout or 15.0)))
+                return result
+
+            def write_log(self, text: str) -> None:
+                self._win._log_sig.emit(str(text))
+
+        def worker():
+            try:
+                from actions import live_teacher as lt
+                msg = lt.execute({"action": mapped}, player=_WinPlayerShim(self))
+                if msg:
+                    self._log_sig.emit(f"VERIDIC: {msg}")
+                    if mapped in ("introduce", "next_section", "prev_section", "spot_the_bug") and self.on_text_command:
+                        if mapped == "introduce":
+                            self.on_text_command(f"Introduce yourself naturally to the class and teacher using this script: {msg}")
+                        else:
+                            # Seamless UI-triggered narration while the laser tracks Veridic's voice!
+                            marker = "Explanation to speak"
+                            if marker in msg:
+                                speak_part = msg.split(":", 1)[1].strip() if "Explanation to speak:" in msg else msg.split(marker, 1)[1].lstrip("(): ").strip()
+                                if "\n[Teacher key" in speak_part:
+                                    speak_part = speak_part.split("\n[Teacher key", 1)[0].strip()
+                                if mapped == "spot_the_bug":
+                                    if speak_part:
+                                        self.on_text_command(
+                                            f"Present this Spot-the-Bug challenge to the class WITHOUT revealing the answer or calling tools: {speak_part}"
+                                        )
+                                elif "Explanation to speak:" in msg:
+                                    after = msg.split("Explanation to speak:", 1)[1].strip()
+                                    if after:
+                                        self.on_text_command(
+                                            f"Explain what you just put on the Smart Blackboard naturally to the class (do not call tools): {after}"
+                                        )
+            except Exception as exc:
+                self._log_sig.emit(f"ERR: Live lesson control failed: {exc}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _on_board_action(self, action: str, payload: object = None) -> None:
-        """Thread-safe slot allowing voice/AI tools to open & write live on Smart Blackboard."""
+        """Thread-safe slot allowing voice/AI tools to open & drive Smart Blackboard live."""
         if not hasattr(self, "_board"):
             return
         data = payload if isinstance(payload, dict) else {}
+        done_evt = data.get("_done_event")
+        out_res = data.get("_result") if isinstance(data.get("_result"), dict) else None
         act = str(action or "open").strip().lower()
-        if act in ("open", "write", "new_page", "clear", "save"):
-            if self._mode == "floating":
-                self._toggle_float()
-            if self._mode != "board":
-                self._mode = "board"
-                self._right_panel.hide()
-                self._refresh_workspace()
-        board = self._board
-        if act == "new_page":
-            board.canvas.add_page(title=str(data.get("title") or ""))
-            board._sync_page_label()
-            return
-        if act == "clear":
-            board.canvas.clear_page()
-            return
-        if act == "save":
-            board.save_current(run_ai=bool(data.get("run_ai", True)))
-            return
-        if act == "write":
-            if data.get("new_page"):
+        try:
+            if act in ("open", "draw", "write", "side_by_side", "new_page", "clear", "save",
+                       "detour", "laser_point", "laser_tool", "prev_page", "next_page", "set_page",
+                       "open_lab", "set_lab_params", "prepare_lecture"):
+                if self._mode == "floating":
+                    self._toggle_float()
+                if self._mode != "board":
+                    self._mode = "board"
+                    self._right_panel.hide()
+                    self._refresh_workspace()
+            board = self._board
+            if act == "prepare_lecture":
+                board.prepare_lecture(data)
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "lesson_status":
+                board.update_lesson_bar(data.get("snapshot") if "snapshot" in data else data)
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "ambient_status":
+                board.update_ambient_badge(data.get("ambient") if "ambient" in data else data)
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "open_lab":
+                ok = board.open_lab(str(data.get("kind") or "parabola"), data.get("params"))
+                if out_res is not None:
+                    out_res["ok"] = bool(ok)
+                return
+            if act == "set_lab_params":
+                ok = board.set_lab_params(data.get("params") or {})
+                if out_res is not None:
+                    out_res["ok"] = bool(ok)
+                return
+            if act == "close_lab":
+                board.close_lab()
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "laser_tool":
+                board._select_tool("laser")
+                board._flash_status("Laser pointer active")
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "laser_stop":
+                board.canvas.stop_laser()
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "laser_pause":
+                board.canvas.set_laser_paused(bool(data.get("paused", True)))
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "laser_point":
+                cues = data.get("cues")
+                if isinstance(cues, list) and cues:
+                    n = board.canvas.run_laser_cues(
+                        cues,
+                        wait_for_writing=bool(data.get("wait_for_writing", True)),
+                        speech_locked=bool(data.get("speech_locked", False)),
+                    )
+                    if out_res is not None:
+                        out_res["ok"] = n > 0
+                        out_res["queued"] = n
+                    return
+                target = data.get("target")
+                if target is None and data.get("x") is not None and data.get("y") is not None:
+                    target = (float(data["x"]), float(data["y"]))
+                ok = board.canvas.point_laser_at(
+                    target if target is not None else "",
+                    mode=str(data.get("mode") or "point"),
+                    hold_ms=int(data.get("hold_ms", 1600) or 1600),
+                    label=str(data.get("label") or ""),
+                )
+                if out_res is not None:
+                    out_res["ok"] = bool(ok)
+                return
+            if act == "detour":
+                idx = board.start_detour(str(data.get("question") or data.get("title") or ""))
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = idx
+                return
+            if act == "promote_detour":
+                ok = board.promote_detour()
+                if out_res is not None:
+                    out_res["ok"] = bool(ok)
+                return
+            if act == "dismiss_detour":
+                ok = board.dismiss_detour()
+                if out_res is not None:
+                    out_res["ok"] = bool(ok)
+                return
+            if act == "prev_page":
+                board._go_page(board.canvas.page_idx - 1)
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = board.canvas.page_idx
+                return
+            if act == "next_page":
+                board._go_page(board.canvas.page_idx + 1)
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = board.canvas.page_idx
+                return
+            if act == "set_page":
+                board._go_page(int(data.get("page_idx", 0)))
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = board.canvas.page_idx
+                return
+            if act == "draw":
+                if data.get("new_page"):
+                    board.canvas.add_page(title=str(data.get("title") or ""))
+                    board._sync_page_label()
+                if data.get("clear"):
+                    board.canvas.clear_page()
+                title = str(data.get("title") or "").strip()
+                if title:
+                    board.title_in.setText(title)
+                if data.get("subject"):
+                    board.subject_in.setText(str(data["subject"]))
+                if data.get("grade"):
+                    board.grade_in.setText(str(data["grade"]))
+                spec = data.get("diagram")
+                if isinstance(spec, dict):
+                    animate = bool(data.get("animate", True))
+                    board.add_ai_diagram(spec, animate=animate)
+                    board._flash_status("Veridic is drawing..." if animate else "Added diagram to board.")
+                    if data.get("auto_save"):
+                        if animate:
+                            board._pending_auto_save = True
+                        else:
+                            board.save_current(run_ai=False)
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "side_by_side":
+                if data.get("new_page"):
+                    board.canvas.add_page(title=str(data.get("title") or ""))
+                    board._sync_page_label()
+                title = str(data.get("title") or "").strip()
+                if title:
+                    board.title_in.setText(title)
+                board.add_side_by_side(
+                    data.get("diagram") if isinstance(data.get("diagram"), dict) else None,
+                    str(data.get("content") or ""),
+                    title=title,
+                    animate=bool(data.get("animate", True)),
+                )
+                board._flash_status("Veridic is drawing side-by-side...")
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "new_page":
                 board.canvas.add_page(title=str(data.get("title") or ""))
                 board._sync_page_label()
-            if data.get("clear"):
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = board.canvas.page_idx
+                return
+            if act == "clear":
                 board.canvas.clear_page()
-            title = str(data.get("title") or "").strip()
-            if title:
-                board.title_in.setText(title)
-            if data.get("subject"):
-                board.subject_in.setText(str(data["subject"]))
-            if data.get("grade"):
-                board.grade_in.setText(str(data["grade"]))
-            body = str(data.get("content") or "").strip()
-            if body:
-                animate = bool(data.get("animate", True))
-                board.add_ai_note(body, title=title if data.get("show_title", True) else "", animate=animate)
-                board._flash_status("Veridic is writing..." if animate else "Added notes to board.")
-                if data.get("auto_save"):
-                    if animate:
-                        board._pending_auto_save = True
-                    else:
-                        board.save_current(run_ai=False)
+                if out_res is not None:
+                    out_res["ok"] = True
+                return
+            if act == "get_text":
+                txt = board.get_taught_text(include_detours=bool(data.get("include_detours", False)))
+                if out_res is not None:
+                    out_res.update({
+                        "ok": True,
+                        "text": txt,
+                        "topic": board.title_in.text().strip(),
+                        "grade": board.grade_in.text().strip(),
+                    })
+                return
+            if act == "save":
+                title = str(data.get("title") or "").strip()
+                if title and not board.title_in.text().strip():
+                    board.title_in.setText(title)
+                export_to = Path(str(data["_board_pdf_export"])) if data.get("_board_pdf_export") else None
+                rec = board.save_current(run_ai=bool(data.get("run_ai", True)), export_pdf_to=export_to)
+                if out_res is not None:
+                    out_res.update({
+                        "ok": True,
+                        "id": rec.get("id", ""),
+                        "title": rec.get("title", ""),
+                        "page_count": rec.get("page_count", len(board.canvas.pages)),
+                        "pdf_path": rec.get("pdf_path", ""),
+                    })
+                return
+            if act == "write":
+                if data.get("new_page"):
+                    board.canvas.add_page(title=str(data.get("title") or ""))
+                    board._sync_page_label()
+                if data.get("clear"):
+                    board.canvas.clear_page()
+                title = str(data.get("title") or "").strip()
+                if title and data.get("set_lesson_title", True):
+                    board.title_in.setText(title)
+                if data.get("subject"):
+                    board.subject_in.setText(str(data["subject"]))
+                if data.get("grade"):
+                    board.grade_in.setText(str(data["grade"]))
+                body = str(data.get("content") or "").strip()
+                if body:
+                    animate = bool(data.get("animate", True))
+                    board.add_ai_note(
+                        body,
+                        title=title if data.get("show_title", True) else "",
+                        animate=animate,
+                        x=data.get("x"),
+                        y=data.get("y"),
+                        w=data.get("w"),
+                        size=data.get("size"),
+                        skip_page_guard=bool(data.get("skip_page_guard", False)),
+                    )
+                    cues = data.get("laser_cues")
+                    if isinstance(cues, list) and cues:
+                        board.canvas.run_laser_cues(
+                            cues,
+                            wait_for_writing=animate,
+                            speech_locked=bool(data.get("speech_locked", False)),
+                        )
+                    board._flash_status("Veridic is writing..." if animate else "Added notes to board.")
+                    if data.get("auto_save"):
+                        if animate:
+                            board._pending_auto_save = True
+                        else:
+                            board.save_current(run_ai=False)
+                if out_res is not None:
+                    out_res["ok"] = True
+                    out_res["page_idx"] = board.canvas.page_idx
+                return
+            if out_res is not None:
+                out_res["ok"] = True
+        except Exception as exc:
+            if out_res is not None:
+                out_res["ok"] = False
+                out_res["error"] = str(exc)
+        finally:
+            if done_evt is not None and hasattr(done_evt, "set"):
+                done_evt.set()
 
     def _toggle_chat_drawer(self) -> None:
         if self._mode not in ("assistant", "board"):
@@ -3933,7 +4247,7 @@ class MainWindow(QMainWindow):
         }.get(style, "Style: Deck core"))
         self._hud_btn.setStyleSheet(btn_css("choice"))
         self._hud_btn.setToolTip({
-            "face": "An animated head that speaks your words and shows what JARVIS is "
+            "face": "An animated head that speaks your words and shows what Veridic 1.0 is "
                     "doing. Tap to switch to the living orb.",
             "orb": "A fluid, glass-like orb that breathes and reacts smoothly to audio. "
                    "Tap to switch to the deck core.",
@@ -4095,13 +4409,20 @@ class MainWindow(QMainWindow):
         if apply_ui_accent(hex_color):
             retheme_all_widgets(old, current_palette())
 
+    def _update_window_title(self):
+        name = self._assistant_name
+        self.setWindowTitle(APP_VERSION if name.casefold() == APP_VERSION.casefold()
+                            else f"{name} — {APP_VERSION}")
+
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
         self._assistant_name = name.strip() or "Veridic 1.0"
         display = self._assistant_name.upper()
-        self.setWindowTitle(APP_VERSION if display == APP_VERSION else f"{display} — {APP_VERSION}")
+        self._update_window_title()
         self._nav_rail.brand.setText(self._assistant_name)
+        self._nav_rail.brand.setAccessibleName(self._assistant_name)
+        self._nav_rail.brand.setToolTip(f"{self._assistant_name}  •  Toggle sidebar (Ctrl+B)")
         self._user_name = user_name.strip()
         if hasattr(self, "_input"):
             self._input.setPlaceholderText(f"Ask {self._assistant_name} anything...")

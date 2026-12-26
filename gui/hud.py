@@ -678,7 +678,7 @@ class HudCanvas(QWidget):
                 p.drawLine(QLineF(c[0] + math.cos(a) * r0, c[1] + math.sin(a) * r0,
                                   c[0] + math.cos(a) * r, c[1] + math.sin(a) * r))
             if r > 150 and b >= 1.0:
-                p.setFont(px_font(8, mono=True))
+                p.setFont(px_font(8))
                 p.setPen(QPen(with_alpha(main, 0.55)))
                 for deg in range(0, 360, 30):
                     a = math.radians(deg - 90)
@@ -723,7 +723,7 @@ class HudCanvas(QWidget):
                     p.setFont(px_font(9, QFont.Weight.DemiBold, spacing=1.6))
                     p.setPen(QPen(with_alpha(main, 0.75)))
                     p.drawText(QRectF(bx, c[1] - 24, 90, 14), al | Qt.AlignmentFlag.AlignVCenter, label)
-                    p.setFont(px_font(14, QFont.Weight.DemiBold, mono=True))
+                    p.setFont(px_font(14, QFont.Weight.DemiBold))
                     p.setPen(QPen(hot if value >= 85 else qcol(C.WHITE)))
                     p.drawText(QRectF(bx, c[1] - 9, 90, 20), al | Qt.AlignmentFlag.AlignVCenter, f"{value:.0f}%")
             if r > 140 and b >= 1.0:
@@ -732,7 +732,7 @@ class HudCanvas(QWidget):
                 arc_text(c, " ".join(name), rr, -90.0, fs, with_alpha(C.WHITE, 0.85))
                 arc_text(c, "MARK  LVIII", rr, 90.0, fs * 0.85, with_alpha(main, 0.6), bottom=True)
             if net and r > 120 and b >= 1.0:
-                p.setFont(px_font(9, mono=True))
+                p.setFont(px_font(9))
                 p.setPen(QPen(with_alpha(main, 0.65)))
                 p.drawText(QRectF(c[0] - 80, c[1] + r * 0.62, 160, 14), Qt.AlignmentFlag.AlignCenter, f"NET  {net}")
 

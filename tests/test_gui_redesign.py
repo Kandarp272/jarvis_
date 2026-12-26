@@ -159,7 +159,7 @@ def test_floating_mode_pin_and_compact_input(win):
 
 def test_settings_dialog_and_command_palette_construct(win):
     dlg = SettingsDialog(win)
-    assert len(dlg._nav_btns) == 8
+    assert len(dlg._nav_btns) == 9
     dlg._select(1)
     assert dlg._stack.currentIndex() == 1
     dlg.close()

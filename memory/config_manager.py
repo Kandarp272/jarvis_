@@ -369,6 +369,46 @@ def save_brief_enabled(enabled: bool) -> None:
     _write_config(data)
 
 
+def get_classroom_intro_on_start() -> bool:
+    """When True, Veridic opens with the Day-1 class introduction instead of the news briefing."""
+    return bool(load_api_keys().get("classroom_intro_on_start", False))
+
+
+@_locked
+def save_classroom_intro_on_start(enabled: bool) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["classroom_intro_on_start"] = bool(enabled)
+    _write_config(data)
+
+
+def get_touch_board_mode() -> bool:
+    """When True, Smart Blackboard enlarges hit targets, enables chunky sliders, and shows the Edge Rail."""
+    return bool(load_api_keys().get("touch_board_mode", False))
+
+
+@_locked
+def save_touch_board_mode(enabled: bool) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["touch_board_mode"] = bool(enabled)
+    _write_config(data)
+
+
+def get_edge_rail_side() -> str:
+    """Preferred floating Edge Rail side on touchscreen smart boards ('right' or 'left')."""
+    side = str(load_api_keys().get("edge_rail_side", "right") or "right").lower()
+    return side if side in ("left", "right") else "right"
+
+
+@_locked
+def save_edge_rail_side(side: str) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["edge_rail_side"] = "left" if str(side).lower() == "left" else "right"
+    _write_config(data)
+
+
 # ── Audio devices ────────────────────────────────────────────────────────────
 # Stored as device NAMES, not sounddevice indices. Indices shift every time a
 # USB device is plugged in or removed, so a saved index silently starts pointing
